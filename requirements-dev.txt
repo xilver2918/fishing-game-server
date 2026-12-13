@@ -1,0 +1,4 @@
+# 로컬 스크립트(seed·upload_web·loadtest)용. Lambda 런타임에는 boto3 가 B 의 ZIP 에 들어 있다.
+boto3>=1.35
+websockets>=13
+cfn-lint>=1.0

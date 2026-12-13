@@ -1,0 +1,46 @@
+{
+  "_comment": "임시 값. 물고기 ID·가중치·기준가는 클라이언트 data/fish.json 사본이고, 시세 정책·초기값·강화 비용은 클라이언트 목업(mock_backend.gd)과 맞췄다. 확정은 A·B 와 합의한다.",
+  "version": 1,
+  "new_user": {
+    "balance": 50,
+    "upgrades": {"rod": 0}
+  },
+  "fish": {
+    "branch":        {"weight": 10,  "base_price": 1,    "rare": false},
+    "old_boot":      {"weight": 8,   "base_price": 2,    "rare": false},
+    "pale_chub":     {"weight": 25,  "base_price": 8,    "rare": false},
+    "crucian_carp":  {"weight": 30,  "base_price": 10,   "rare": false},
+    "mandarin_fish": {"weight": 12,  "base_price": 35,   "rare": false},
+    "catfish":       {"weight": 10,  "base_price": 30,   "rare": false},
+    "rainbow_trout": {"weight": 5,   "base_price": 80,   "rare": false},
+    "red_snapper":   {"weight": 4,   "base_price": 100,  "rare": false},
+    "starlight_koi": {"weight": 1.5, "base_price": 300,  "rare": true},
+    "golden_carp":   {"weight": 0.5, "base_price": 1000, "rare": true}
+  },
+  "market_policy": {
+    "min_price_ratio": 0.5,
+    "max_price_ratio": 2.0,
+    "_sensitivity": "판매 1마리당 목표가 하락폭 = 기준가 x sensitivity_ratio (B 의 calculate_price 는 절대값을 받는다)",
+    "sensitivity_ratio": 0.02,
+    "recovery_rate": 0.1
+  },
+  "upgrades": {
+    "rod": [
+      {"state": 0, "next_state": 1, "cost": 50},
+      {"state": 1, "next_state": 2, "cost": 150},
+      {"state": 2, "next_state": 3, "cost": 400},
+      {"state": 3, "next_state": 4, "cost": 1000},
+      {"state": 4, "next_state": 5, "cost": 2500}
+    ]
+  },
+  "policy_version": "draft-1",
+  "realtime": {
+    "rooms": ["harbor-1"],
+    "map_width_px": 1600,
+    "map_height_px": 1024,
+    "spawn_px": [600.0, 408.0],
+    "states": ["idle", "charging", "casting", "waiting", "bite", "reeling", "caught"],
+    "max_name_length": 16,
+    "looks": 8
+  }
+}

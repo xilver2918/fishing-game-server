@@ -1,0 +1,475 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Fishing game (C 담당 인프라) - Cognito, API Gateway(HTTP + WebSocket), Lambda,
+  DynamoDB, EventBridge, S3 + CloudFront, CloudWatch. AWS Academy Learner Lab(us-east-1) 기준.
+
+# Learner Lab 은 IAM 역할을 새로 만들 수 없다. 모든 함수가 미리 만들어진 LabRole 을 쓴다
+# (SAM Globals 는 Role 을 받지 않아 함수마다 적는다).
+# 다른 계정에서 쓸 때는 ExecutionRoleArn 파라미터만 바꾸면 된다.
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+    AllowedPattern: "[a-z0-9]+"
+  ExecutionRoleArn:
+    Type: String
+    Default: ""
+    Description: 비우면 arn:aws:iam::<계정>:role/LabRole 을 쓴다.
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: REST API CORS 허용 출처. 배포 뒤 CloudFront 주소로 좁힌다.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+
+Conditions:
+  UseLabRole: !Equals [!Ref ExecutionRoleArn, ""]
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [x86_64]
+    CodeUri: build/function/
+    MemorySize: 256
+    Timeout: 6
+    Environment:
+      Variables:
+        FISHING_DYNAMODB_TABLE: !Ref GameTable
+        FISHING_CONNECTIONS_TABLE: !Ref ConnectionsTable
+        FISHING_WS_ENDPOINT: !Sub https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
+        FISHING_LOG_LEVEL: INFO
+
+Resources:
+  # ───────────────────────── 데이터 ─────────────────────────
+  # B 담당 단일 테이블 설계(PK/SK 문자열). 키 조립은 B 코드가 한다.
+  GameTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fishing-game-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  # C 담당: WebSocket 연결 정보. 방(room)·사용자별로 찾는 GSI 두 개.
+  ConnectionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fishing-connections-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: connectionId, AttributeType: S }
+        - { AttributeName: room, AttributeType: S }
+        - { AttributeName: userId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: connectionId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: room-index
+          KeySchema: [{ AttributeName: room, KeyType: HASH }]
+          Projection: { ProjectionType: ALL }
+        - IndexName: user-index
+          KeySchema: [{ AttributeName: userId, KeyType: HASH }]
+          Projection: { ProjectionType: INCLUDE, NonKeyAttributes: [room, publicId] }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ───────────────────────── 인증 ─────────────────────────
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub fishing-game-${StageName}
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Schema:
+        - { Name: email, AttributeDataType: String, Required: true, Mutable: true }
+        - { Name: preferred_username, AttributeDataType: String, Required: false, Mutable: true }
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          RequireUppercase: false
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }]
+
+  # Godot 는 SDK 없이 cognito-idp HTTPS 를 직접 호출하므로 비밀 없는 공개 클라이언트.
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: godot-client
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 7
+      TokenValidityUnits: { AccessToken: minutes, IdToken: minutes, RefreshToken: days }
+
+  # 가입 확인 직후 USER#<sub>/META 와 초기 장비 상태를 만든다.
+  UserInitFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-user-init-${StageName}
+      Handler: entry.user_init.lambda_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        PostConfirmation:
+          Type: Cognito
+          Properties:
+            UserPool: !Ref UserPool
+            Trigger: PostConfirmation
+
+  # ───────────────────────── REST (HTTP API) ─────────────────────────
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref StageName
+      CorsConfiguration:
+        AllowOrigins: [!Ref AllowedOrigin]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [authorization, content-type, idempotency-key]
+        MaxAge: 600
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience: [!Ref UserPoolClient]
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 200
+        ThrottlingRateLimit: 100
+
+  FishFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-fish-${StageName}
+      Handler: entry.rest.fish_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /fish }
+
+  SellFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-sell-${StageName}
+      Handler: entry.rest.sell_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /sell }
+
+  UpgradeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-upgrade-${StageName}
+      Handler: entry.rest.upgrade_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /upgrade }
+
+  # ───────────────────────── 시세 (EventBridge) ─────────────────────────
+  # EventBridge 규칙만 이 함수를 부를 수 있다(SAM 이 리소스 정책을 만든다).
+  MarketFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-market-${StageName}
+      Handler: entry.market.lambda_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      # Learner Lab 은 계정 동시 실행 한도가 낮아 ReservedConcurrentExecutions 를 쓰지 않는다.
+      # 1분 주기가 겹쳐도 B 의 시세 갱신은 주기 번호 조건으로 한 번만 반영된다.
+      Timeout: 40
+      Events:
+        EveryMinute:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+            Enabled: true
+
+  # ───────────────────────── 실시간 (WebSocket API) ─────────────────────────
+  WebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub fishing-realtime-${StageName}
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: $request.body.type
+
+  WebSocketStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref WebSocketApi
+      StageName: !Ref StageName
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 500
+        ThrottlingRateLimit: 200
+
+  # 브라우저 WebSocket 은 헤더를 못 넣으므로 ?token=<access token> 을 검증한다.
+  WsAuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-ws-authorizer-${StageName}
+      Handler: realtime.authorizer.lambda_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Environment:
+        Variables:
+          COGNITO_ISSUER: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+
+  WsAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref WebSocketApi
+      Name: cognito-query-token
+      AuthorizerType: REQUEST
+      IdentitySource: [route.request.querystring.token]
+      AuthorizerUri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WsAuthorizerFunction.Arn}/invocations
+
+  WsAuthorizerPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WsAuthorizerFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/authorizers/${WsAuthorizer}
+
+  # $connect / $disconnect / $default 를 함수 하나가 routeKey 로 나눠 처리한다.
+  RealtimeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-realtime-${StageName}
+      Handler: realtime.handler.lambda_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Timeout: 10
+
+  RealtimePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref RealtimeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*
+
+  RealtimeIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${RealtimeFunction.Arn}/invocations
+
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $connect
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref WsAuthorizer
+      Target: !Sub integrations/${RealtimeIntegration}
+
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $disconnect
+      Target: !Sub integrations/${RealtimeIntegration}
+
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $default
+      Target: !Sub integrations/${RealtimeIntegration}
+
+  # ───────────────────────── 웹 배포 (S3 + CloudFront) ─────────────────────────
+  # 수업 09강의 S3 정적 웹사이트와 달리 버킷은 비공개로 두고 CloudFront(OAC)만 읽게 한다.
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
+  WebOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub fishing-web-oac-${StageName}-${AWS::Region}
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # Godot 웹 빌드를 스레드 켜고 내보내면 COOP/COEP 가 필요하다(SharedArrayBuffer).
+  WebHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub fishing-web-headers-${StageName}
+        CustomHeadersConfig:
+          Items:
+            - { Header: Cross-Origin-Opener-Policy, Value: same-origin, Override: true }
+            - { Header: Cross-Origin-Embedder-Policy, Value: require-corp, Override: true }
+        SecurityHeadersConfig:
+          ContentTypeOptions: { Override: true }
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            Override: true
+
+  WebDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub fishing game web build (${StageName})
+        DefaultRootObject: index.html
+        PriceClass: PriceClass_100
+        HttpVersion: http2
+        Origins:
+          - Id: web-s3
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt WebOriginAccessControl.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
+        DefaultCacheBehavior:
+          TargetOriginId: web-s3
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          ResponseHeadersPolicyId: !Ref WebHeadersPolicy
+
+  WebBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub ${WebBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}
+
+  # ───────────────────────── 모니터링 (CloudWatch) ─────────────────────────
+  FishLogs:     { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${FishFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  SellLogs:     { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${SellFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  UpgradeLogs:  { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${UpgradeFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  MarketLogs:   { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${MarketFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  RealtimeLogs: { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${RealtimeFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  WsAuthLogs:   { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${WsAuthorizerFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  UserInitLogs: { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${UserInitFunction}", RetentionInDays: !Ref LogRetentionDays } }
+
+  # 게임 Lambda 오류가 5분 동안 5건 이상이면 알람.
+  GameErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub fishing-${StageName}-lambda-errors
+      AlarmDescription: 게임 Lambda 오류 증가
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      EvaluationPeriods: 1
+      Threshold: 5
+      TreatMissingData: notBreaching
+      Metrics:
+        - Id: total
+          Expression: e1 + e2 + e3 + e4 + e5
+          ReturnData: true
+        - { Id: e1, ReturnData: false, MetricStat: { Period: 300, Stat: Sum, Metric: { Namespace: AWS/Lambda, MetricName: Errors, Dimensions: [{ Name: FunctionName, Value: !Ref FishFunction }] } } }
+        - { Id: e2, ReturnData: false, MetricStat: { Period: 300, Stat: Sum, Metric: { Namespace: AWS/Lambda, MetricName: Errors, Dimensions: [{ Name: FunctionName, Value: !Ref SellFunction }] } } }
+        - { Id: e3, ReturnData: false, MetricStat: { Period: 300, Stat: Sum, Metric: { Namespace: AWS/Lambda, MetricName: Errors, Dimensions: [{ Name: FunctionName, Value: !Ref UpgradeFunction }] } } }
+        - { Id: e4, ReturnData: false, MetricStat: { Period: 300, Stat: Sum, Metric: { Namespace: AWS/Lambda, MetricName: Errors, Dimensions: [{ Name: FunctionName, Value: !Ref MarketFunction }] } } }
+        - { Id: e5, ReturnData: false, MetricStat: { Period: 300, Stat: Sum, Metric: { Namespace: AWS/Lambda, MetricName: Errors, Dimensions: [{ Name: FunctionName, Value: !Ref RealtimeFunction }] } } }
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub fishing-game-${StageName}
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{
+              "title":"Lambda 호출 수","region":"${AWS::Region}","stat":"Sum","period":60,"view":"timeSeries",
+              "metrics":[
+                ["AWS/Lambda","Invocations","FunctionName","${FishFunction}"],
+                ["...","${SellFunction}"],["...","${UpgradeFunction}"],
+                ["...","${MarketFunction}"],["...","${RealtimeFunction}"]]}},
+            {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{
+              "title":"Lambda 오류·스로틀","region":"${AWS::Region}","stat":"Sum","period":60,"view":"timeSeries",
+              "metrics":[
+                ["AWS/Lambda","Errors","FunctionName","${FishFunction}"],
+                ["...","${SellFunction}"],["...","${UpgradeFunction}"],["...","${RealtimeFunction}"],
+                ["AWS/Lambda","Throttles","FunctionName","${RealtimeFunction}"]]}},
+            {"type":"metric","x":0,"y":6,"width":12,"height":6,"properties":{
+              "title":"Lambda 실행 시간 p95 (ms)","region":"${AWS::Region}","stat":"p95","period":60,"view":"timeSeries",
+              "metrics":[
+                ["AWS/Lambda","Duration","FunctionName","${FishFunction}"],
+                ["...","${SellFunction}"],["...","${UpgradeFunction}"],["...","${RealtimeFunction}"]]}},
+            {"type":"metric","x":12,"y":6,"width":12,"height":6,"properties":{
+              "title":"WebSocket 연결·메시지","region":"${AWS::Region}","stat":"Sum","period":60,"view":"timeSeries",
+              "metrics":[
+                ["AWS/ApiGateway","ConnectCount","ApiId","${WebSocketApi}","Stage","${StageName}"],
+                [".","MessageCount",".",".",".","."],
+                [".","ClientError",".",".",".","."],
+                [".","ExecutionError",".",".",".","."]]}},
+            {"type":"metric","x":0,"y":12,"width":12,"height":6,"properties":{
+              "title":"REST API 요청·오류","region":"${AWS::Region}","stat":"Sum","period":60,"view":"timeSeries",
+              "metrics":[
+                ["AWS/ApiGateway","Count","ApiId","${HttpApi}","Stage","${StageName}"],
+                [".","4xx",".",".",".","."],
+                [".","5xx",".",".",".","."]]}},
+            {"type":"metric","x":12,"y":12,"width":12,"height":6,"properties":{
+              "title":"DynamoDB 소비 용량","region":"${AWS::Region}","stat":"Sum","period":60,"view":"timeSeries",
+              "metrics":[
+                ["AWS/DynamoDB","ConsumedReadCapacityUnits","TableName","${GameTable}"],
+                [".","ConsumedWriteCapacityUnits",".","."],
+                [".","ConsumedWriteCapacityUnits",".","${ConnectionsTable}"]]}}
+          ]
+        }
+
+Outputs:
+  RestApiUrl:
+    Description: Godot config/backend.cfg [backend] base_url
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
+  WebSocketUrl:
+    Description: Godot config/backend.cfg [presence] url (뒤에 ?token=<access token>)
+    Value: !Sub wss://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  CognitoEndpoint:
+    Value: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/
+  WebBucketName:
+    Value: !Ref WebBucket
+  WebDistributionId:
+    Value: !Ref WebDistribution
+  WebUrl:
+    Value: !Sub https://${WebDistribution.DomainName}
+  GameTableName:
+    Value: !Ref GameTable
+  DashboardUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=fishing-game-${StageName}

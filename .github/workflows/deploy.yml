@@ -1,0 +1,94 @@
+# 수동 실행 배포. Learner Lab 자격 증명은 세션마다(약 4시간) 바뀌므로
+# 배포 전에 저장소 Settings → Secrets 의 세 값을 Learner Lab 「AWS Details」 값으로 갱신한다.
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: 스테이지 이름
+        default: dev
+        required: true
+      backend_ref:
+        description: fishing-game-backend 브랜치·태그·커밋
+        default: main
+        required: true
+      seed:
+        description: 시세·강화 정책 초기 데이터 넣기
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.stage }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: python -m unittest discover -s tests -v
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: us-east-1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: yohan-Park0713/fishing-game-backend
+          ref: ${{ inputs.backend_ref }}
+          path: backend
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+
+      - name: B 의 Lambda ZIP 빌드 (Linux 에서 import 검증 포함)
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m scripts.build_lambda
+
+      - name: 함수 폴더 조립
+        run: python scripts/package.py --backend-zip backend/dist/fishing-game-lambda.zip
+
+      - uses: aws-actions/setup-sam@v2
+        with: { use-installer: true }
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+
+      - name: sam deploy
+        run: |
+          sam deploy \
+            --template-file template.yaml \
+            --stack-name fishing-game-${{ inputs.stage }} \
+            --parameter-overrides StageName=${{ inputs.stage }} \
+            --capabilities CAPABILITY_IAM \
+            --resolve-s3 \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset
+
+      - name: 초기 데이터
+        if: ${{ inputs.seed }}
+        run: |
+          python -m pip install boto3
+          python scripts/seed.py --table fishing-game-${{ inputs.stage }}
+
+      - name: 출력값
+        run: |
+          aws cloudformation describe-stacks --stack-name fishing-game-${{ inputs.stage }} \
+            --query "Stacks[0].Outputs[].[OutputKey,OutputValue]" --output table

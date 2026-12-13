@@ -1,0 +1,10 @@
+# sam deploy 기본값 (로컬). 자격 증명은 여기에 넣지 않는다.
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "fishing-game-dev"
+region = "us-east-1"
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
+confirm_changeset = true
+parameter_overrides = "StageName=dev"

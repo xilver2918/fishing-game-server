@@ -1,0 +1,10 @@
+build/
+.aws-sam/
+__pycache__/
+*.pyc
+.venv/
+.env
+*.pem
+*.ppk
+loadtest/tokens.json
+samconfig.local.toml
