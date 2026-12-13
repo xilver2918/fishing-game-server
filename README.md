@@ -14,7 +14,7 @@
  브라우저 (Godot 웹 빌드)
    │ ① 게임 파일          ② 로그인              ③ 행동(HTTP)                 ④ 실시간(WebSocket)
    ▼                      ▼                     ▼                            ▼
- S3 정적 웹사이트(HTTP) Cognito User Pool    HTTP API (JWT 권한 부여자)     WebSocket API ($connect 권한 부여자)
+ S3 (HTTPS 공개 읽기)  Cognito User Pool    HTTP API (JWT 권한 부여자)     WebSocket API ($connect 권한 부여자)
                           │ 가입 확인            │ POST /fish /sell /upgrade    │ join · move · state · ping
                           ▼                     ▼                            ▼
                      user_init Lambda      entry.rest ──▶ B 핸들러        realtime.handler
@@ -104,7 +104,7 @@ cfn-lint template.yaml
 
 ## Learner Lab 에서 주의할 점
 
-- **CloudFront 를 쓸 수 없습니다**(배포판·OAC·OAI·응답 헤더 정책 모두 AccessDenied). 그래서 웹은 S3 정적 웹사이트(HTTP)로 배포하고, Godot 는 스레드 없이 내보냅니다.
+- **CloudFront 를 쓸 수 없습니다**(배포판·OAC·OAI·응답 헤더 정책 모두 AccessDenied). 그래서 웹은 S3 버킷을 공개 읽기로 두고 **HTTPS 주소(`https://<버킷>.s3.us-east-1.amazonaws.com/index.html`)** 로 엽니다. Godot 4 웹 빌드는 HTTP(s3-website 주소)에서는 실행되지 않습니다. 스레드 없이 내보냅니다.
 - IAM 역할을 만들 수 없어 모든 함수가 `LabRole` 을 씁니다(`ExecutionRoleArn` 파라미터로 바꿀 수 있음). 권한을 함수별로 좁히는 대신 리소스 정책(EventBridge 만 시세 함수 호출, API Gateway 만 게임 함수 호출)으로 호출 경로를 막습니다.
 - 계정 동시 실행 한도가 낮아 예약 동시성(Reserved concurrency)을 쓰지 않습니다.
 - Cognito 기본 메일 발송은 하루 50통 한도입니다. 부하 테스트 계정은 `loadtest/users.py` 가 관리자 API 로 만듭니다.

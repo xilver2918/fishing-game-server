@@ -83,5 +83,6 @@ room="harbor-1"
 
 - 내보내기 프리셋의 「리소스가 아닌 파일 포함」에 `*.cfg, *.json` 추가 (클라이언트 README 8번).
 - 내보낼 HTML 파일 이름을 `index.html` 로 합니다. 폴더째 C 에게 주면 `scripts/upload_web.py` 로 올립니다.
-- **스레드 지원(Thread Support)을 끄고** 내보냅니다. Learner Lab 에서 CloudFront 를 쓸 수 없어 S3 정적 웹사이트(HTTP)로 올리는데, 여기서는 스레드에 필요한 COOP/COEP 헤더를 붙일 수 없습니다.
-- 게임 주소는 `WebUrl`(http://…s3-website-us-east-1.amazonaws.com)입니다. HTTP 페이지에서 HTTPS API·WSS 접속은 정상적으로 됩니다.
+- **스레드 지원(Thread Support)을 끄고** 내보냅니다. Learner Lab 에서 CloudFront 를 쓸 수 없어 S3 에 바로 올리는데, 여기서는 스레드에 필요한 COOP/COEP 헤더를 붙일 수 없습니다.
+- 게임 주소는 `https://fishing-game-dev-webbucket-57spgmev9hw1.s3.us-east-1.amazonaws.com/index.html` 입니다. **http 주소(s3-website)에서는 Godot 가 「Secure Context」 오류로 실행되지 않습니다.**
+- 2026-12-13 오프라인 모드 웹 빌드를 올려 이 주소에서 실행되는 것을 확인했습니다.

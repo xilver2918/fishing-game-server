@@ -21,6 +21,8 @@ TYPES = {
 }
 # index.html 과 엔진 진입 파일은 자주 바뀌므로 캐시를 짧게 둔다.
 SHORT_CACHE = {".html", ".js", ".pck", ".wasm"}
+# Godot 편집기용 파일과 압축 파일은 올리지 않는다.
+SKIP_SUFFIXES = {".import", ".zip"}
 
 
 def main(argv=None) -> int:
@@ -35,7 +37,8 @@ def main(argv=None) -> int:
     if not (root / "index.html").is_file():
         raise SystemExit(f"{root} 에 index.html 이 없습니다. Godot 내보내기 파일 이름을 index.html 로 하세요.")
     s3 = boto3.client("s3", region_name=args.region)
-    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+    files = sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() not in SKIP_SUFFIXES)
+    for path in files:
         key = path.relative_to(root).as_posix()
         suffix = path.suffix.lower()
         content_type = TYPES.get(suffix) or mimetypes.guess_type(path.name)[0] or "application/octet-stream"

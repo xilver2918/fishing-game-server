@@ -6,7 +6,7 @@
 
 | 분담 항목 | 상태 | 위치 |
 |---|---|---|
-| S3·CloudFront 배포 | Learner Lab 이 CloudFront 를 막아 S3 정적 웹사이트(HTTP)로 변경, 업로드 스크립트 | `template.yaml` WebBucket, `scripts/upload_web.py` |
+| S3·CloudFront 배포 | Learner Lab 이 CloudFront 를 막아 S3 공개 읽기 + HTTPS 주소로 변경. 오프라인 웹 빌드 업로드·실행 확인(12/13) | `template.yaml` WebBucket, `scripts/upload_web.py` |
 | Cognito 로그인 | User Pool·공개 App Client, 가입 확인 트리거 | `template.yaml` UserPool, `src/entry/user_init.py` |
 | API Gateway 구성 | HTTP API(JWT) 3개 경로, WebSocket API(토큰 권한 부여자) | `template.yaml`, `src/entry/rest.py`, `src/realtime/authorizer.py` |
 | 접속 관리, 전체 알림 | 연결 테이블, 방 입장·이동·상태 전달, catch·rare_catch·market 방송 | `src/realtime/` |
