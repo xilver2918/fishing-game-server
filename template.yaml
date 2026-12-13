@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Fishing game (C 담당 인프라) - Cognito, API Gateway(HTTP + WebSocket), Lambda,
-  DynamoDB, EventBridge, S3 + CloudFront, CloudWatch. AWS Academy Learner Lab(us-east-1) 기준.
+  DynamoDB, EventBridge, S3 정적 웹사이트, CloudWatch. AWS Academy Learner Lab(us-east-1) 기준.
 
 # Learner Lab 은 IAM 역할을 새로 만들 수 없다. 모든 함수가 미리 만들어진 LabRole 을 쓴다
 # (SAM Globals 는 Role 을 받지 않아 함수마다 적는다).
@@ -20,7 +20,7 @@ Parameters:
   AllowedOrigin:
     Type: String
     Default: "*"
-    Description: REST API CORS 허용 출처. 배포 뒤 CloudFront 주소로 좁힌다.
+    Description: REST API CORS 허용 출처. 배포 뒤 S3 웹사이트 주소로 좁힌다.
   LogRetentionDays:
     Type: Number
     Default: 14
@@ -301,66 +301,27 @@ Resources:
       RouteKey: $default
       Target: !Sub integrations/${RealtimeIntegration}
 
-  # ───────────────────────── 웹 배포 (S3 + CloudFront) ─────────────────────────
-  # 수업 09강의 S3 정적 웹사이트와 달리 버킷은 비공개로 두고 CloudFront(OAC)만 읽게 한다.
+  # ───────────────────────── 웹 배포 (S3 정적 웹사이트) ─────────────────────────
+  # Learner Lab 은 CloudFront 를 막아 두었다(배포판·OAC·OAI·응답 헤더 정책 모두 AccessDenied).
+  # 그래서 수업 09강과 같은 S3 정적 웹사이트 호스팅(HTTP)으로 배포한다.
+  # HTTP 페이지에서 HTTPS API·WSS 로 접속하는 것은 브라우저가 막지 않는다.
+  # COOP/COEP 헤더를 붙일 수 없으므로 Godot 는 스레드 없이 내보낸다.
   WebBucket:
     Type: AWS::S3::Bucket
     Properties:
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
-        BlockPublicPolicy: true
         IgnorePublicAcls: true
-        RestrictPublicBuckets: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
 
-  WebOriginAccessControl:
-    Type: AWS::CloudFront::OriginAccessControl
-    Properties:
-      OriginAccessControlConfig:
-        Name: !Sub fishing-web-oac-${StageName}-${AWS::Region}
-        OriginAccessControlOriginType: s3
-        SigningBehavior: always
-        SigningProtocol: sigv4
-
-  # Godot 웹 빌드를 스레드 켜고 내보내면 COOP/COEP 가 필요하다(SharedArrayBuffer).
-  WebHeadersPolicy:
-    Type: AWS::CloudFront::ResponseHeadersPolicy
-    Properties:
-      ResponseHeadersPolicyConfig:
-        Name: !Sub fishing-web-headers-${StageName}
-        CustomHeadersConfig:
-          Items:
-            - { Header: Cross-Origin-Opener-Policy, Value: same-origin, Override: true }
-            - { Header: Cross-Origin-Embedder-Policy, Value: require-corp, Override: true }
-        SecurityHeadersConfig:
-          ContentTypeOptions: { Override: true }
-          StrictTransportSecurity:
-            AccessControlMaxAgeSec: 31536000
-            Override: true
-
-  WebDistribution:
-    Type: AWS::CloudFront::Distribution
-    Properties:
-      DistributionConfig:
-        Enabled: true
-        Comment: !Sub fishing game web build (${StageName})
-        DefaultRootObject: index.html
-        PriceClass: PriceClass_100
-        HttpVersion: http2
-        Origins:
-          - Id: web-s3
-            DomainName: !GetAtt WebBucket.RegionalDomainName
-            OriginAccessControlId: !GetAtt WebOriginAccessControl.Id
-            S3OriginConfig: { OriginAccessIdentity: "" }
-        DefaultCacheBehavior:
-          TargetOriginId: web-s3
-          ViewerProtocolPolicy: redirect-to-https
-          Compress: true
-          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
-          ResponseHeadersPolicyId: !Ref WebHeadersPolicy
-
+  # 읽기(GetObject)만 공개한다. 목록 조회·쓰기는 공개하지 않는다.
   WebBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -368,12 +329,9 @@ Resources:
       PolicyDocument:
         Statement:
           - Effect: Allow
-            Principal: { Service: cloudfront.amazonaws.com }
+            Principal: "*"
             Action: s3:GetObject
             Resource: !Sub ${WebBucket.Arn}/*
-            Condition:
-              StringEquals:
-                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}
 
   # ───────────────────────── 모니터링 (CloudWatch) ─────────────────────────
   FishLogs:     { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${FishFunction}", RetentionInDays: !Ref LogRetentionDays } }
@@ -465,10 +423,8 @@ Outputs:
     Value: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/
   WebBucketName:
     Value: !Ref WebBucket
-  WebDistributionId:
-    Value: !Ref WebDistribution
   WebUrl:
-    Value: !Sub https://${WebDistribution.DomainName}
+    Value: !GetAtt WebBucket.WebsiteURL
   GameTableName:
     Value: !Ref GameTable
   DashboardUrl:

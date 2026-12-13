@@ -1,4 +1,4 @@
-# sam deploy 기본값 (로컬). 자격 증명은 여기에 넣지 않는다.
+# sam deploy defaults (local). Keep this file ASCII: SAM reads it with the system code page on Windows. No credentials here.
 version = 0.1
 
 [default.deploy.parameters]

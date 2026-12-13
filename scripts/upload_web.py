@@ -1,6 +1,6 @@
-"""Godot 웹 내보내기 폴더를 S3 에 올리고 CloudFront 캐시를 비운다.
+"""Godot 웹 내보내기 폴더를 S3 웹사이트 버킷에 올린다. (CloudFront 를 쓰는 계정이면 --distribution 으로 캐시도 비운다.)
 
-  python scripts/upload_web.py --dir ../fishing-game-client/export/web --bucket <WebBucketName> --distribution <WebDistributionId>
+  python scripts/upload_web.py --dir ../fishing-game-client/export/web --bucket <WebBucketName>
 """
 
 import argparse

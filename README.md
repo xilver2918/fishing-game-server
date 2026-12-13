@@ -14,7 +14,7 @@
  브라우저 (Godot 웹 빌드)
    │ ① 게임 파일          ② 로그인              ③ 행동(HTTP)                 ④ 실시간(WebSocket)
    ▼                      ▼                     ▼                            ▼
- CloudFront ─OAC─ S3    Cognito User Pool    HTTP API (JWT 권한 부여자)     WebSocket API ($connect 권한 부여자)
+ S3 정적 웹사이트(HTTP) Cognito User Pool    HTTP API (JWT 권한 부여자)     WebSocket API ($connect 권한 부여자)
                           │ 가입 확인            │ POST /fish /sell /upgrade    │ join · move · state · ping
                           ▼                     ▼                            ▼
                      user_init Lambda      entry.rest ──▶ B 핸들러        realtime.handler
@@ -47,7 +47,7 @@ src/entry/               B 연결: http.py(이벤트 변환), rest.py, market.py
 src/realtime/            WebSocket: protocol.py(메시지 검증), jwt.py, authorizer.py, store.py, broadcast.py, notify.py, handler.py
 scripts/package.py       B 의 ZIP + src + config → build/function/
 scripts/seed.py          첫 시세·강화 정책 넣기
-scripts/upload_web.py    Godot 웹 빌드 → S3, CloudFront 캐시 비우기
+scripts/upload_web.py    Godot 웹 빌드 → S3 웹사이트 버킷
 loadtest/                users.py(테스트 계정·토큰), run.py(가상 플레이어)
 .github/workflows/       deploy.yml (수동 실행)
 docs/                    진행 계획, 클라이언트(A) 연동 안내
@@ -104,6 +104,7 @@ cfn-lint template.yaml
 
 ## Learner Lab 에서 주의할 점
 
+- **CloudFront 를 쓸 수 없습니다**(배포판·OAC·OAI·응답 헤더 정책 모두 AccessDenied). 그래서 웹은 S3 정적 웹사이트(HTTP)로 배포하고, Godot 는 스레드 없이 내보냅니다.
 - IAM 역할을 만들 수 없어 모든 함수가 `LabRole` 을 씁니다(`ExecutionRoleArn` 파라미터로 바꿀 수 있음). 권한을 함수별로 좁히는 대신 리소스 정책(EventBridge 만 시세 함수 호출, API Gateway 만 게임 함수 호출)으로 호출 경로를 막습니다.
 - 계정 동시 실행 한도가 낮아 예약 동시성(Reserved concurrency)을 쓰지 않습니다.
 - Cognito 기본 메일 발송은 하루 50통 한도입니다. 부하 테스트 계정은 `loadtest/users.py` 가 관리자 API 로 만듭니다.

@@ -6,7 +6,7 @@
 
 | 분담 항목 | 상태 | 위치 |
 |---|---|---|
-| S3·CloudFront 배포 | 템플릿 작성 (비공개 버킷 + OAC, COOP/COEP 헤더), 업로드 스크립트 | `template.yaml` WebBucket·WebDistribution, `scripts/upload_web.py` |
+| S3·CloudFront 배포 | Learner Lab 이 CloudFront 를 막아 S3 정적 웹사이트(HTTP)로 변경, 업로드 스크립트 | `template.yaml` WebBucket, `scripts/upload_web.py` |
 | Cognito 로그인 | User Pool·공개 App Client, 가입 확인 트리거 | `template.yaml` UserPool, `src/entry/user_init.py` |
 | API Gateway 구성 | HTTP API(JWT) 3개 경로, WebSocket API(토큰 권한 부여자) | `template.yaml`, `src/entry/rest.py`, `src/realtime/authorizer.py` |
 | 접속 관리, 전체 알림 | 연결 테이블, 방 입장·이동·상태 전달, catch·rare_catch·market 방송 | `src/realtime/` |
@@ -19,10 +19,10 @@
 
 ## 다음 순서
 
-1. **Learner Lab 에서 첫 배포**: `sam deploy` 가 통과하는지, 특히 Cognito 트리거·CloudFront OAC·WebSocket 권한 부여자가 Lab 권한으로 만들어지는지 확인. 막히는 리소스가 있으면 기록하고 대체안을 정합니다.
+1. ~~**Learner Lab 에서 첫 배포**~~ (완료, CloudFront 만 막혀 S3 웹사이트로 변경): `sam deploy` 가 통과하는지, 특히 Cognito 트리거·WebSocket 권한 부여자가 Lab 권한으로 만들어지는지 확인. 막히는 리소스가 있으면 기록하고 대체안을 정합니다.
 2. **B 와 함께 실제 호출 시험**: Postman 이나 `curl` 로 가입 → 토큰 → `/fish` → `/sell` → `/upgrade` 를 돌려 보고 CloudWatch 로그 확인. B 의 체크리스트에 있는 Linux 콜드 스타트 import, `ALL_OLD` 반환, 타임아웃도 이때 확인합니다.
 3. **A 에게 주소 전달**: `docs/client-guide.md` 대로 `backend.cfg` 를 `online` 으로 바꿔 붙여 보기. 로그인 화면(A)은 Cognito `InitiateAuth` 를 직접 호출합니다.
-4. **웹 빌드 올리기**: A 의 Godot 웹 내보내기 → `upload_web.py` → CloudFront 주소로 접속.
+4. **웹 빌드 올리기**: A 의 Godot 웹 내보내기 → `upload_web.py` → S3 웹사이트 주소로 접속.
 5. **부하 테스트**: 20명 → 50명으로 늘려 가며 `loadtest/run.py`, 같은 시간대의 대시보드 캡처.
 6. **발표 자료**: 아키텍처 그림, 수업 내용과의 연결, 비용 추정.
 
@@ -52,6 +52,6 @@ C 코드에 임시값으로 넣어 두고 합의되면 바꿀 것들입니다.
 
 ## 발표 자료 (C 파트) 메모
 
-- 수업 내용과 연결: 09강 S3 정적 웹사이트 → 버킷을 공개하지 않고 CloudFront 만 읽게 한 이유. 14·15강 고가용성(ELB·Auto Scaling) → 서버리스에서는 Lambda·API Gateway·DynamoDB 가 여러 AZ 에 걸쳐 자동 확장됨. 11강 VPC → 이 구성은 관리형 서비스만 써서 VPC 가 필요 없음(필요하면 VPC 엔드포인트).
+- 수업 내용과 연결: 09강 S3 정적 웹사이트를 그대로 활용(원래 CloudFront + HTTPS 계획이었으나 Learner Lab 권한 제한으로 변경 — 실서비스라면 CloudFront 로 HTTPS·캐시를 붙인다). 14·15강 고가용성(ELB·Auto Scaling) → 서버리스에서는 Lambda·API Gateway·DynamoDB 가 여러 AZ 에 걸쳐 자동 확장됨. 11강 VPC → 이 구성은 관리형 서비스만 써서 VPC 가 필요 없음(필요하면 VPC 엔드포인트).
 - 비용: 요청 수 × 단가로 추정. 부하 테스트 결과(요청 수·메시지 수)로 1인당 시간당 비용을 계산해 EC2 상시 구동(t3.small 24시간)과 비교.
 - 부하 테스트: 동시 접속 수별 p50/p95 지연, 오류율, Lambda 동시 실행 수 그래프.
