@@ -16,6 +16,7 @@
    ▼                      ▼                     ▼                            ▼
  S3 (HTTPS 공개 읽기)  Cognito User Pool    HTTP API (JWT 권한 부여자)     WebSocket API ($connect 권한 부여자)
                           │ 가입 확인            │ POST /fish /sell /upgrade    │ join · move · state · ping
+                          │                     │ GET /me /ranking             │
                           ▼                     ▼                            ▼
                      user_init Lambda      entry.rest ──▶ B 핸들러        realtime.handler
                           │                     │   (runtime= 주입)          │
@@ -33,6 +34,7 @@ B의 코드는 고치지 않습니다. B의 Lambda ZIP 위에 C의 `entry/`·`re
 | 함수 | 핸들러 | 하는 일 |
 |---|---|---|
 | fish / sell / upgrade | `entry.rest.*_handler` | Cognito `sub` → B의 `AuthenticatedUser`, B 핸들러를 `runtime=`으로 호출, 봉투 → HTTP 상태 코드 |
+| me / ranking | `entry.rest.profile_handler`, `ranking_handler` | 본문·쿼리 없는 GET 만 받아 B 의 읽기 핸들러에 `requestContext` 만 넘김 |
 | market | `entry.market.lambda_handler` | 1분마다 물고기별 `refresh_market` (주기 = 현재 주기 + 1), 새 시세 전체 방송 |
 | user-init | `entry.user_init.lambda_handler` | Cognito 가입 확인 직후 `USER#<sub>/META`, `UPG#rod` 생성 |
 | ws-authorizer | `realtime.authorizer.lambda_handler` | `?token=` 의 Cognito 토큰 RS256 검증(표준 라이브러리만 사용) |

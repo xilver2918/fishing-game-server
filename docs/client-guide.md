@@ -39,6 +39,15 @@ sell="/sell"
 upgrade="/upgrade"
 ```
 
+조회 API (B 의 Step 9.6·9.7, 2026-12-14 추가). 헤더는 `Authorization` 만 보내고 본문·쿼리·`Idempotency-Key` 는 보내지 않습니다(보내면 400).
+
+| 경로 | 응답 `data` |
+|---|---|
+| `GET /me` | `{"balance":"50","inventory":{"catfish":"2"},"upgrades":{"rod":"0"}}` — 수량 0 은 빠짐. 사용자 없음 404, 낚싯대 없음 409 |
+| `GET /ranking` | `{"ranking":[{"rank":1,"displayName":"해순","totalSalesRevenue":"150"}]}` — 누적 판매 수익 상위 10명, 동점은 같은 순위. 판매 직후 반영이 늦을 수 있음 |
+
+A 가 문서에 적은 `GET /rankings/{kind}` 5종 대신 지금은 판매 수익 1종(`GET /ranking`)만 있습니다. 닉네임·외형 저장(`PUT /me/profile`), 정책 조회는 아직 없습니다.
+
 지금 클라이언트의 임시 경로·헤더와 같아서 주소와 토큰만 바꾸면 됩니다. 본문과 응답 봉투는 B 의 형식 그대로입니다.
 
 | HTTP 상태 | `error_code` |
@@ -48,10 +57,16 @@ upgrade="/upgrade"
 | 401 | `authentication_required` (토큰 없음·만료 → 갱신 후 다시) |
 | 404 | `resource_not_found` |
 | 409 | `insufficient_balance`, `insufficient_inventory`, `data_conflict` |
+| 429 | `fishing_cooldown` (낚시 간격 제한. 서버 값 `FishingCooldownMs`, 지금은 0 = 꺼짐. 켜기 전에 팀에 알림) |
 | 503 | `temporarily_unavailable`, `commit_outcome_unknown`, `committed_response_unavailable` (같은 키로 재시도) |
 | 500 | `internal_error` |
 
 토큰이 없거나 틀리면 API Gateway 가 Lambda 전에 `401 {"message":"Unauthorized"}` 로 막습니다(B 봉투가 아님).
+
+- CORS 허용 출처: 게임 주소 `https://fishing-game-dev-webbucket-57spgmev9hw1.s3.us-east-1.amazonaws.com` 와 로컬 확인용 `http://localhost:8765`, `http://127.0.0.1:8765` (템플릿 `DevOrigins`, 발표 때 비움).
+- 멱등성 결과는 B 코드가 만료 시각을 쓰지 않아 **기한 없이** 보관됩니다. 클라이언트가 24시간 뒤 버리는 것과 충돌하지 않습니다.
+- 토큰 폐기(`RevokeToken`)는 앱 클라이언트 기본값(켜짐)입니다. API Gateway 접근 로그는 켜지 않았고 Lambda 는 쿼리스트링·토큰을 로그에 쓰지 않습니다.
+- Cognito 기본 메일은 하루 약 50통까지입니다. 팀 시험에는 충분하고, 부하 테스트 계정은 관리자 API 로 만들어 메일을 쓰지 않습니다.
 
 ## 3. WebSocket (`[presence]`)
 
@@ -69,14 +84,17 @@ room="harbor-1"
 - 이름은 `join.name` 을 쓰되 16자로 자르고, 비어 있으면 `낚시꾼xxxx` 입니다. 방은 `harbor-1` 만 받습니다.
 - 시작 위치는 (600, 408) px — `harbor.json` 의 spawn 칸 중앙입니다.
 - `move` 는 맵 범위(1600×1024) 안, `dir` 0~3, `moving` 은 bool 이어야 합니다. `state` 는 `idle charging casting waiting bite reeling caught` 중 하나.
+- 같은 방에 `join` 을 다시 보내면(닉네임·외형 변경) 위치·방향·상태는 그대로 두고 이름·외형만 바꿉니다. 다른 사람에게는 `joined` 가 다시 갑니다(같은 `id`).
 - 잘못된 메시지에는 `{"type":"error","code":"invalid_move" | "invalid_state" | "invalid_room" | "not_joined" | "unknown_type" | "invalid_message"}` 이 옵니다.
 
 새로 추가한 서버 → 클라 메시지 (클라이언트에서 처리를 추가해야 함):
 
 | 메시지 | 언제 |
 |---|---|
-| `{"type":"catch","id":"…","fishId":"…"}` | 같은 방 누군가의 낚시 보상이 커밋된 뒤 (제안안과 같음, 본인 포함) |
-| `{"type":"rare_catch","name":"…","fishId":"starlight_koi"}` | 희귀어(`starlight_koi`, `golden_carp`)를 누가 낚으면 모든 접속자에게 |
+| `{"type":"catch","id":"…","fishId":"…","eventId":"…"}` | 같은 방 누군가의 낚시 보상이 커밋된 뒤 (제안안과 같음, 본인 포함) |
+| `{"type":"rare_catch","name":"…","fishId":"starlight_koi","eventId":"…"}` | 희귀어(`starlight_koi`, `golden_carp`)를 누가 낚으면 모든 접속자에게 |
+
+`eventId` 는 같은 낚시 행동(같은 사용자·같은 `Idempotency-Key`)이면 재시도로 두 번 와도 같은 16자리 값입니다. 서버 `request_id` 는 재시도마다 바뀌어 중복 제거에 쓸 수 없어서 이 값을 넣었습니다. `(id, fishId)` 3초 규칙 대신 `eventId` 로 거르면 같은 물고기를 연속으로 낚아도 빠지지 않습니다.
 | `{"type":"market","prices":{"branch":"1","catfish":"28",…}}` | 1분마다 새 시세. 값은 10진 문자열 |
 
 ## 4. 웹 내보내기

@@ -54,10 +54,15 @@ def _disconnect(ctx: dict) -> dict:
 def _join(connection_id: str, me: dict, message: dict) -> None:
     cfg = _cfg()
     room, name, look = validate_join(message, cfg, me.get("name") or f"낚시꾼{me['publicId'][-4:]}")
-    if me.get("room") and me["room"] != room:
-        broadcast.to_room(me["room"], {"type": "left", "id": me["publicId"]}, exclude=connection_id)
-    x, y = cfg["spawn_px"]
-    me = store.join(connection_id, room, name, look, x, y)
+    if me.get("room") == room and "x" in me:
+        # 같은 방 재입장(닉네임·외형 변경): 위치·방향·상태를 그대로 두고 이름·외형만 바꾼다.
+        me = store.join(connection_id, room, name, look, float(me["x"]), float(me["y"]),
+                        int(me.get("dir", 3)), str(me.get("state", "idle")))
+    else:
+        if me.get("room"):
+            broadcast.to_room(me["room"], {"type": "left", "id": me["publicId"]}, exclude=connection_id)
+        x, y = cfg["spawn_px"]
+        me = store.join(connection_id, room, name, look, x, y)
     others = [m for m in store.room_members(room) if m["connectionId"] != connection_id]
     broadcast.send(connection_id, {
         "type": "welcome",

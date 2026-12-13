@@ -39,7 +39,10 @@ def delete(connection_id: str) -> dict | None:
     return _table().delete_item(Key={"connectionId": connection_id}, ReturnValues="ALL_OLD").get("Attributes")
 
 
-def join(connection_id: str, room: str, name: str, look: int, x: float, y: float) -> dict:
+def join(
+    connection_id: str, room: str, name: str, look: int, x: float, y: float,
+    direction: int = 3, state: str = "idle",
+) -> dict:
     return _table().update_item(
         Key={"connectionId": connection_id},
         UpdateExpression="SET room = :room, #name = :name, look = :look, x = :x, y = :y, #dir = :dir, #state = :state",
@@ -51,8 +54,8 @@ def join(connection_id: str, room: str, name: str, look: int, x: float, y: float
             ":look": look,
             ":x": Decimal(str(x)),
             ":y": Decimal(str(y)),
-            ":dir": 3,
-            ":state": "idle",
+            ":dir": direction,
+            ":state": state,
         },
         ReturnValues="ALL_NEW",
     )["Attributes"]

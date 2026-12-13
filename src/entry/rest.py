@@ -10,15 +10,29 @@ import boto3
 from fishing_game.common.errors import ResourceNotFoundError
 from fishing_game.config.balance import BalanceSettings
 from fishing_game.config.dynamodb import DynamoDBSettings
-from fishing_game.handler import fishing, sell, upgrade
+from fishing_game.handler import fishing, profile, ranking, sell, upgrade
 from fishing_game.handler.authentication import AuthenticatedUser
-from fishing_game.handler.runtime import FishingRuntime, SaleRuntime, UserRuntime
+from fishing_game.handler.runtime import (
+    FishingRuntime,
+    ProfileRuntime,
+    RankingRuntime,
+    SaleRuntime,
+    UserRuntime,
+)
 from fishing_game.model.identifiers import UserId
 from fishing_game.repository.dynamodb_executor import transaction_client_config
 from fishing_game.repository.dynamodb_reader import DynamoDBReader
 from fishing_game.service.fishing import FishingEngine
 
-from entry.http import request_fish_id, to_backend_event, to_http_response, verified_subject
+from entry.http import (
+    catch_event_id,
+    invalid_input_envelope,
+    request_fish_id,
+    to_backend_event,
+    to_http_response,
+    to_read_event,
+    verified_subject,
+)
 from entry.settings import fish_catalog, is_rare
 
 
@@ -54,16 +68,18 @@ def _single_fish(_result) -> int:
 
 
 def fish_handler(event, context):
+    # 쿨다운(FISHING_COOLDOWN_MS)은 B 의 FishingRuntime 기본값이 환경변수에서 읽는다.
     runtime = FishingRuntime(authenticate=authenticate, engine=_engine(), reward_quantity=_single_fish)
     backend_event = to_backend_event(event)
     envelope = fishing.lambda_handler(backend_event, context, runtime=runtime)
     if envelope.get("ok"):
         fish_id = (envelope.get("data") or {}).get("fishId")
         sub = verified_subject(backend_event)
-        if fish_id and sub:
+        key = backend_event.get("idempotencyKey")
+        if fish_id and sub and isinstance(key, str):
             from realtime.notify import announce_catch
 
-            announce_catch(sub, fish_id, rare=is_rare(fish_id))
+            announce_catch(sub, fish_id, rare=is_rare(fish_id), event_id=catch_event_id(sub, key))
     return to_http_response(envelope)
 
 
@@ -84,3 +100,20 @@ def sell_handler(event, context):
 def upgrade_handler(event, context):
     runtime = UserRuntime(authenticate=authenticate)
     return to_http_response(upgrade.lambda_handler(to_backend_event(event), context, runtime=runtime))
+
+
+def _read(event, context, handler, runtime):
+    read_event = to_read_event(event)
+    if read_event is None:
+        return to_http_response(invalid_input_envelope())
+    return to_http_response(handler(read_event, context, runtime=runtime))
+
+
+def profile_handler(event, context):
+    """GET /me: 잔액·가방·낚싯대 단계."""
+    return _read(event, context, profile.lambda_handler, ProfileRuntime(authenticate=authenticate))
+
+
+def ranking_handler(event, context):
+    """GET /ranking: 누적 판매 수익 상위 10명 (FISHING_RANKING_INDEX)."""
+    return _read(event, context, ranking.lambda_handler, RankingRuntime(authenticate=authenticate))

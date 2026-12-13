@@ -17,16 +17,24 @@ Parameters:
     Type: String
     Default: ""
     Description: 비우면 arn:aws:iam::<계정>:role/LabRole 을 쓴다.
-  AllowedOrigin:
+  DevOrigins:
     Type: String
-    Default: "*"
-    Description: REST API CORS 허용 출처. 배포 뒤 S3 웹사이트 주소로 좁힌다.
+    Default: "http://localhost:8765,http://127.0.0.1:8765"
+    Description: >
+      게임 주소(S3 HTTPS) 말고 REST API CORS 에 더 허용할 출처(쉼표 구분). A 의 로컬 웹 테스트용.
+      발표·운영에서는 "" 로 비운다.
+  FishingCooldownMs:
+    Type: String
+    Default: "0"
+    AllowedPattern: "[0-9]{1,38}"
+    Description: 낚시 쿨다운(밀리초). 0 이면 끔. B 제안 3000 — A 화면의 429 처리 확인 뒤 켠다.
   LogRetentionDays:
     Type: Number
     Default: 14
 
 Conditions:
   UseLabRole: !Equals [!Ref ExecutionRoleArn, ""]
+  HasDevOrigins: !Not [!Equals [!Ref DevOrigins, ""]]
 
 Globals:
   Function:
@@ -53,9 +61,20 @@ Resources:
       AttributeDefinitions:
         - { AttributeName: PK, AttributeType: S }
         - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: ranking_pk, AttributeType: S }
+        - { AttributeName: total_sales_revenue, AttributeType: N }
       KeySchema:
         - { AttributeName: PK, KeyType: HASH }
         - { AttributeName: SK, KeyType: RANGE }
+      # B 의 누적 판매 수익 랭킹 (docs/ranking-design.md). 점수가 있는 META 만 들어가는 희소 인덱스.
+      GlobalSecondaryIndexes:
+        - IndexName: SalesRevenueRankingIndex
+          KeySchema:
+            - { AttributeName: ranking_pk, KeyType: HASH }
+            - { AttributeName: total_sales_revenue, KeyType: RANGE }
+          Projection:
+            ProjectionType: INCLUDE
+            NonKeyAttributes: [display_name]
       TimeToLiveSpecification:
         AttributeName: expires_at
         Enabled: true
@@ -140,7 +159,11 @@ Resources:
     Properties:
       StageName: !Ref StageName
       CorsConfiguration:
-        AllowOrigins: [!Ref AllowedOrigin]
+        # 게임 주소(S3 HTTPS 출처)와 로컬 개발 출처만 허용한다.
+        AllowOrigins: !If
+          - HasDevOrigins
+          - !Split [",", !Sub "https://${WebBucket.RegionalDomainName},${DevOrigins}"]
+          - [!Sub "https://${WebBucket.RegionalDomainName}"]
         AllowMethods: [GET, POST, OPTIONS]
         AllowHeaders: [authorization, content-type, idempotency-key]
         MaxAge: 600
@@ -162,6 +185,9 @@ Resources:
       FunctionName: !Sub fishing-fish-${StageName}
       Handler: entry.rest.fish_handler
       Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Environment:
+        Variables:
+          FISHING_COOLDOWN_MS: !Ref FishingCooldownMs
       Events:
         Api:
           Type: HttpApi
@@ -188,6 +214,32 @@ Resources:
         Api:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /upgrade }
+
+  # B 의 읽기 전용 함수 (본문·쿼리·멱등성 키 없는 GET 만)
+  ProfileFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-profile-${StageName}
+      Handler: entry.rest.profile_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /me }
+
+  RankingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-ranking-${StageName}
+      Handler: entry.rest.ranking_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Environment:
+        Variables:
+          FISHING_RANKING_INDEX: SalesRevenueRankingIndex
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /ranking }
 
   # ───────────────────────── 시세 (EventBridge) ─────────────────────────
   # EventBridge 규칙만 이 함수를 부를 수 있다(SAM 이 리소스 정책을 만든다).
@@ -342,6 +394,8 @@ Resources:
   RealtimeLogs: { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${RealtimeFunction}", RetentionInDays: !Ref LogRetentionDays } }
   WsAuthLogs:   { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${WsAuthorizerFunction}", RetentionInDays: !Ref LogRetentionDays } }
   UserInitLogs: { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${UserInitFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  ProfileLogs:  { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${ProfileFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  RankingLogs:  { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${RankingFunction}", RetentionInDays: !Ref LogRetentionDays } }
 
   # 게임 Lambda 오류가 5분 동안 5건 이상이면 알람.
   GameErrorsAlarm:
@@ -375,7 +429,8 @@ Resources:
               "metrics":[
                 ["AWS/Lambda","Invocations","FunctionName","${FishFunction}"],
                 ["...","${SellFunction}"],["...","${UpgradeFunction}"],
-                ["...","${MarketFunction}"],["...","${RealtimeFunction}"]]}},
+                ["...","${MarketFunction}"],["...","${RealtimeFunction}"],
+                ["...","${ProfileFunction}"],["...","${RankingFunction}"]]}},
             {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{
               "title":"Lambda 오류·스로틀","region":"${AWS::Region}","stat":"Sum","period":60,"view":"timeSeries",
               "metrics":[

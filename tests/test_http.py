@@ -3,7 +3,14 @@ import json
 import unittest
 
 import _path  # noqa: F401
-from entry.http import request_fish_id, to_backend_event, to_http_response, verified_subject
+from entry.http import (
+    catch_event_id,
+    request_fish_id,
+    to_backend_event,
+    to_http_response,
+    to_read_event,
+    verified_subject,
+)
 
 SUB = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
 
@@ -93,6 +100,32 @@ class FishIdTest(unittest.TestCase):
     def test_invalid(self):
         for body in [None, "", "[]", "{", '{"fishId":3}', 5]:
             self.assertIsNone(request_fish_id(body), body)
+
+
+class ReadEventTest(unittest.TestCase):
+    def test_only_request_context(self):
+        ctx = {"authorizer": {"jwt": {"claims": {}}}}
+        event = {"headers": {"Authorization": "Bearer x"}, "requestContext": ctx, "body": None, "extra": 1}
+        self.assertEqual(to_read_event(event), {"requestContext": ctx})
+
+    def test_rejects_body_query_key(self):
+        for extra in [{"body": "{}"}, {"rawQueryString": "a=1"}, {"queryStringParameters": {"a": "1"}},
+                      {"headers": {"Idempotency-Key": "k"}}]:
+            self.assertIsNone(to_read_event({"requestContext": {}, **extra}), extra)
+
+
+class CatchEventIdTest(unittest.TestCase):
+    def test_stable_per_user_and_key(self):
+        a = catch_event_id("u1", "fish-1")
+        self.assertEqual(a, catch_event_id("u1", "fish-1"))
+        self.assertNotEqual(a, catch_event_id("u1", "fish-2"))
+        self.assertNotEqual(a, catch_event_id("u2", "fish-1"))
+        self.assertEqual(len(a), 16)
+
+
+class CooldownStatusTest(unittest.TestCase):
+    def test_429(self):
+        self.assertEqual(to_http_response({"ok": False, "error_code": "fishing_cooldown"})["statusCode"], 429)
 
 
 if __name__ == "__main__":
