@@ -29,6 +29,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dir", type=Path, required=True)
     parser.add_argument("--bucket", required=True)
+    parser.add_argument("--prefix", default="", help="버킷 안 하위 폴더. 예: offline (예비 오프라인 빌드)")
     parser.add_argument("--distribution")
     parser.add_argument("--region", default="us-east-1")
     args = parser.parse_args(argv)
@@ -40,6 +41,8 @@ def main(argv=None) -> int:
     files = sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() not in SKIP_SUFFIXES)
     for path in files:
         key = path.relative_to(root).as_posix()
+        if args.prefix.strip("/"):
+            key = f"{args.prefix.strip('/')}/{key}"
         suffix = path.suffix.lower()
         content_type = TYPES.get(suffix) or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         cache = "no-cache" if suffix in SHORT_CACHE else "public, max-age=86400"
