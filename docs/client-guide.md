@@ -72,7 +72,7 @@ B 의 Step 13 (2026-12-16 추가). 응답 모양은 B 의 `docs/api-contract.md`
 
 토큰이 없거나 틀리면 API Gateway 가 Lambda 전에 `401 {"message":"Unauthorized"}` 로 막습니다(B 봉투가 아님).
 
-- CORS 허용 출처: 게임 주소 `https://fishing-game-dev-webbucket-57spgmev9hw1.s3.us-east-1.amazonaws.com` 와 로컬 확인용 `http://localhost:8765`, `http://127.0.0.1:8765` (템플릿 `DevOrigins`, 발표 때 비움).
+- CORS 허용 출처: 게임 주소 `https://fishing-game-dev-webbucket-57spgmev9hw1.s3.us-east-1.amazonaws.com` 와 로컬 확인용 `http://localhost:8765`, `http://127.0.0.1:8765` (템플릿 `HttpApi` 의 `AllowOrigins`, 발표 때 localhost 두 줄 삭제).
 - 멱등성 결과는 B 코드가 만료 시각을 쓰지 않아 **기한 없이** 보관됩니다. 클라이언트가 24시간 뒤 버리는 것과 충돌하지 않습니다.
 - 토큰 폐기(`RevokeToken`)는 앱 클라이언트 기본값(켜짐)입니다. API Gateway 접근 로그는 켜지 않았고 Lambda 는 쿼리스트링·토큰을 로그에 쓰지 않습니다.
 - Cognito 기본 메일은 하루 약 50통까지입니다. 팀 시험에는 충분하고, 부하 테스트 계정은 관리자 API 로 만들어 메일을 쓰지 않습니다.

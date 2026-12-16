@@ -14,7 +14,7 @@
 | 배포 자동화 | GitHub Actions 수동 배포 (B ZIP 빌드 → 조립 → sam deploy → seed) | `.github/workflows/deploy.yml` |
 | 부하 테스트 | 테스트 계정 생성, 가상 플레이어 스크립트 | `loadtest/` |
 | B 인계 (Step 12) | `GET /me`·`GET /ranking` 래퍼와 경로, 랭킹 GSI, 쿨다운 429, 시세 민감도 0.005. 로컬 확인 완료, **배포 대기** | `src/entry/rest.py`, `template.yaml` |
-| B 인계 (Step 13) | `PUT /me/profile`·`POST /dex/register`·`GET /rankings/{kind}`·`GET /policy` 래퍼와 경로, `GameLeaderboardIndex`, CORS PUT, 정책 로더(`load_public_policy`). 로컬 확인 완료, **배포 대기** | `src/entry/rest.py`, `template.yaml` |
+| B 인계 (Step 13) | `PUT /me/profile`·`POST /dex/register`·`GET /rankings/{kind}`·`GET /policy` 래퍼와 경로, `GameLeaderboardIndex`, CORS PUT, 정책 로더(`load_public_policy`). 12/16 배포·실서버 확인 완료 | `src/entry/rest.py`, `template.yaml` |
 | A 요청 (online-setup.md 4절) | CORS 좁힘, 같은 방 재입장 위치 유지, catch `eventId`. 로컬 확인 완료, **배포 대기** | `template.yaml`, `src/realtime/` |
 | 발표 아키텍처·비용 | 아직 | 아래 「발표 자료」 |
 
@@ -22,7 +22,10 @@
 
 배포 기록: B `e6229a4` 를 `git archive` 로 꺼내 빌드한 ZIP. 18,172,517 bytes, SHA-256 `44a2cd0bb52ca168732d8a3d4b0a898d0598dc23264bc50c091618a95a829478` — B 가 `docs/handoff-infrastructure.md` 에 적은 값과 같음을 확인(12/16).
 
-**다음 배포는 두 번에 나눕니다.** 지금 실제 테이블에는 GSI 가 없고, DynamoDB 는 한 번의 배포에서 GSI 를 하나만 추가할 수 있습니다.
+12/16 배포 완료: `LeaderboardIndex=false` 로 SalesRevenueRankingIndex(약 9분) → 기본값으로 GameLeaderboardIndex(약 6분). 실서버 자동 확인 27개 항목 통과(내 정보·외형·낚시·멱등성·eventId·도감·판매·정책·랭킹 6종·CORS·계정 분리), 로그 오류 0.
+배포하며 고친 것: SAM 이 CORS 의 `!If` 를 잘못 변환해 적용되지 않던 문제(목록으로 변경), 닉네임 없는 계정의 공개 이름에 Cognito 내부 ID 앞부분이 쓰이던 문제(빈 이름 → 「낚시꾼」).
+
+(참고) GSI 를 처음 둘 추가할 때는 두 번에 나눴습니다. DynamoDB 는 한 번의 배포에서 GSI 를 하나만 추가할 수 있습니다.
 1. `sam deploy --parameter-overrides LeaderboardIndex=false` → SalesRevenueRankingIndex 만 추가, ACTIVE 확인
 2. `sam deploy` → GameLeaderboardIndex 추가, ACTIVE 확인
 3. `scripts/seed.py` 다시 실행(정책이 이미 있으면 그대로) 후 B 의 Step 14 체크리스트로 공동 확인

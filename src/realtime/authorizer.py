@@ -29,5 +29,7 @@ def lambda_handler(event, context):
         )
     except (TokenError, OSError, ValueError, KeyError):
         return _policy("Deny", resource, "anonymous")
-    name = claims.get("preferred_username") or claims.get("username") or ""
+    # Cognito 의 username 은 이 풀에서 내부 ID(sub)라 공개 이름으로 쓰지 않는다.
+    # 닉네임이 없으면 빈 값 → WebSocket 은 「낚시꾼xxxx」, 랭킹은 B 의 기본 이름 「낚시꾼」.
+    name = claims.get("preferred_username") or ""
     return _policy("Allow", resource, claims["sub"], {"userId": claims["sub"], "name": str(name)[:32]})

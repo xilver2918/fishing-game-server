@@ -17,12 +17,6 @@ Parameters:
     Type: String
     Default: ""
     Description: 비우면 arn:aws:iam::<계정>:role/LabRole 을 쓴다.
-  DevOrigins:
-    Type: String
-    Default: "http://localhost:8765,http://127.0.0.1:8765"
-    Description: >
-      게임 주소(S3 HTTPS) 말고 REST API CORS 에 더 허용할 출처(쉼표 구분). A 의 로컬 웹 테스트용.
-      발표·운영에서는 "" 로 비운다.
   LeaderboardIndex:
     Type: String
     Default: "true"
@@ -41,7 +35,6 @@ Parameters:
 
 Conditions:
   UseLabRole: !Equals [!Ref ExecutionRoleArn, ""]
-  HasDevOrigins: !Not [!Equals [!Ref DevOrigins, ""]]
   HasLeaderboardIndex: !Equals [!Ref LeaderboardIndex, "true"]
 
 Globals:
@@ -187,11 +180,13 @@ Resources:
     Properties:
       StageName: !Ref StageName
       CorsConfiguration:
-        # 게임 주소(S3 HTTPS 출처)와 로컬 개발 출처만 허용한다.
-        AllowOrigins: !If
-          - HasDevOrigins
-          - !Split [",", !Sub "https://${WebBucket.RegionalDomainName},${DevOrigins}"]
-          - [!Sub "https://${WebBucket.RegionalDomainName}"]
+        # 게임 주소(S3 HTTPS 출처)와 A 의 로컬 웹 확인용 출처만 허용한다.
+        # SAM 은 여기의 !If 를 잘못 변환해 설정이 적용되지 않았다(12/16 확인). 그래서 목록을 그대로 쓴다.
+        # 발표·운영에서는 localhost 두 줄을 지운다.
+        AllowOrigins:
+          - !Sub "https://${WebBucket.RegionalDomainName}"
+          - "http://localhost:8765"
+          - "http://127.0.0.1:8765"
         AllowMethods: [GET, POST, PUT, OPTIONS]
         AllowHeaders: [authorization, content-type, idempotency-key]
         MaxAge: 600
