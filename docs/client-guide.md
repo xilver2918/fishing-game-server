@@ -46,7 +46,16 @@ upgrade="/upgrade"
 | `GET /me` | `{"balance":"50","inventory":{"catfish":"2"},"upgrades":{"rod":"0"}}` — 수량 0 은 빠짐. 사용자 없음 404, 낚싯대 없음 409 |
 | `GET /ranking` | `{"ranking":[{"rank":1,"displayName":"해순","totalSalesRevenue":"150"}]}` — 누적 판매 수익 상위 10명, 동점은 같은 순위. 판매 직후 반영이 늦을 수 있음 |
 
-A 가 문서에 적은 `GET /rankings/{kind}` 5종 대신 지금은 판매 수익 1종(`GET /ranking`)만 있습니다. 닉네임·외형 저장(`PUT /me/profile`), 정책 조회는 아직 없습니다.
+B 의 Step 13 (2026-12-16 추가). 응답 모양은 B 의 `docs/api-contract.md`·`docs/handoff-client.md` 가 기준입니다.
+
+| 경로 | 보내는 것 | 응답 `data` |
+|---|---|---|
+| `PUT /me/profile` | 본문 `{"look":0~7}`, `Idempotency-Key` 는 선택 | `{"look":"5"}` |
+| `POST /dex/register` | 본문 `{"fishId":"…"}`, `Idempotency-Key` 필수 | `{"fishId":"…","registered":true}` |
+| `GET /rankings/{kind}` | kind = `catches` `rare` `earnings` `rod` `dex`, 쿼리 `page`(0부터)·`size` | `{kind, page, size, total, entries:[{rank,name,look,value,me}], me:{rank,value}}` |
+| `GET /policy` | 없음 | `{upgrades:{rod:[{previousState,nextState,cost,policyVersion}]}, market:{cycleSeconds,…}, initialBalance}` |
+
+`GET /me` 응답에는 이제 `look`, `stats`, `dex` 도 들어 있습니다. 닉네임은 아직 서버에 저장하지 않습니다(가입 때 이름만 랭킹에 쓰임).
 
 지금 클라이언트의 임시 경로·헤더와 같아서 주소와 토큰만 바꾸면 됩니다. 본문과 응답 봉투는 B 의 형식 그대로입니다.
 

@@ -23,6 +23,13 @@ Parameters:
     Description: >
       게임 주소(S3 HTTPS) 말고 REST API CORS 에 더 허용할 출처(쉼표 구분). A 의 로컬 웹 테스트용.
       발표·운영에서는 "" 로 비운다.
+  LeaderboardIndex:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >
+      GameLeaderboardIndex 를 만들지. DynamoDB 는 한 번의 배포에서 GSI 를 하나만 추가할 수 있어,
+      GSI 가 하나도 없는 테이블에서는 먼저 "false" 로 배포한 뒤 기본값으로 다시 배포한다.
   FishingCooldownMs:
     Type: String
     Default: "0"
@@ -35,6 +42,7 @@ Parameters:
 Conditions:
   UseLabRole: !Equals [!Ref ExecutionRoleArn, ""]
   HasDevOrigins: !Not [!Equals [!Ref DevOrigins, ""]]
+  HasLeaderboardIndex: !Equals [!Ref LeaderboardIndex, "true"]
 
 Globals:
   Function:
@@ -49,6 +57,8 @@ Globals:
         FISHING_CONNECTIONS_TABLE: !Ref ConnectionsTable
         FISHING_WS_ENDPOINT: !Sub https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
         FISHING_LOG_LEVEL: INFO
+        FISHING_RANKING_INDEX: SalesRevenueRankingIndex
+        FISHING_LEADERBOARD_INDEX: GameLeaderboardIndex
 
 Resources:
   # ───────────────────────── 데이터 ─────────────────────────
@@ -58,23 +68,41 @@ Resources:
     Properties:
       TableName: !Sub fishing-game-${StageName}
       BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - { AttributeName: PK, AttributeType: S }
-        - { AttributeName: SK, AttributeType: S }
-        - { AttributeName: ranking_pk, AttributeType: S }
-        - { AttributeName: total_sales_revenue, AttributeType: N }
+      AttributeDefinitions: !If
+        - HasLeaderboardIndex
+        - - { AttributeName: PK, AttributeType: S }
+          - { AttributeName: SK, AttributeType: S }
+          - { AttributeName: ranking_pk, AttributeType: S }
+          - { AttributeName: total_sales_revenue, AttributeType: N }
+          - { AttributeName: leaderboard_pk, AttributeType: S }
+          - { AttributeName: leaderboard_score, AttributeType: N }
+        - - { AttributeName: PK, AttributeType: S }
+          - { AttributeName: SK, AttributeType: S }
+          - { AttributeName: ranking_pk, AttributeType: S }
+          - { AttributeName: total_sales_revenue, AttributeType: N }
       KeySchema:
         - { AttributeName: PK, KeyType: HASH }
         - { AttributeName: SK, KeyType: RANGE }
       # B 의 누적 판매 수익 랭킹 (docs/ranking-design.md). 점수가 있는 META 만 들어가는 희소 인덱스.
-      GlobalSecondaryIndexes:
-        - IndexName: SalesRevenueRankingIndex
-          KeySchema:
-            - { AttributeName: ranking_pk, KeyType: HASH }
-            - { AttributeName: total_sales_revenue, KeyType: RANGE }
-          Projection:
-            ProjectionType: INCLUDE
-            NonKeyAttributes: [display_name]
+      # SalesRevenueRankingIndex: 판매 수익 랭킹(GET /ranking).
+      # GameLeaderboardIndex: B 의 랭킹 5종 공통 인덱스(GET /rankings/{kind}). 이름·외형은 B 가 META 를 BatchGet 한다.
+      GlobalSecondaryIndexes: !If
+        - HasLeaderboardIndex
+        - - IndexName: SalesRevenueRankingIndex
+            KeySchema:
+              - { AttributeName: ranking_pk, KeyType: HASH }
+              - { AttributeName: total_sales_revenue, KeyType: RANGE }
+            Projection: { ProjectionType: INCLUDE, NonKeyAttributes: [display_name] }
+          - IndexName: GameLeaderboardIndex
+            KeySchema:
+              - { AttributeName: leaderboard_pk, KeyType: HASH }
+              - { AttributeName: leaderboard_score, KeyType: RANGE }
+            Projection: { ProjectionType: KEYS_ONLY }
+        - - IndexName: SalesRevenueRankingIndex
+            KeySchema:
+              - { AttributeName: ranking_pk, KeyType: HASH }
+              - { AttributeName: total_sales_revenue, KeyType: RANGE }
+            Projection: { ProjectionType: INCLUDE, NonKeyAttributes: [display_name] }
       TimeToLiveSpecification:
         AttributeName: expires_at
         Enabled: true
@@ -164,7 +192,7 @@ Resources:
           - HasDevOrigins
           - !Split [",", !Sub "https://${WebBucket.RegionalDomainName},${DevOrigins}"]
           - [!Sub "https://${WebBucket.RegionalDomainName}"]
-        AllowMethods: [GET, POST, OPTIONS]
+        AllowMethods: [GET, POST, PUT, OPTIONS]
         AllowHeaders: [authorization, content-type, idempotency-key]
         MaxAge: 600
       Auth:
@@ -233,13 +261,55 @@ Resources:
       FunctionName: !Sub fishing-ranking-${StageName}
       Handler: entry.rest.ranking_handler
       Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
-      Environment:
-        Variables:
-          FISHING_RANKING_INDEX: SalesRevenueRankingIndex
       Events:
         Api:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /ranking }
+
+  # B Step 13: 외형 저장·도감 등록·랭킹 5종·정책 조회
+  ProfileUpdateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-profile-update-${StageName}
+      Handler: entry.rest.profile_update_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: /me/profile }
+
+  DexRegisterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-dex-register-${StageName}
+      Handler: entry.rest.dex_register_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /dex/register }
+
+  RankingsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-rankings-${StageName}
+      Handler: entry.rest.rankings_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/rankings/{kind}" }
+
+  PolicyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fishing-policy-${StageName}
+      Handler: entry.rest.policy_handler
+      Role: !If [UseLabRole, !Sub "arn:aws:iam::${AWS::AccountId}:role/LabRole", !Ref ExecutionRoleArn]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /policy }
 
   # ───────────────────────── 시세 (EventBridge) ─────────────────────────
   # EventBridge 규칙만 이 함수를 부를 수 있다(SAM 이 리소스 정책을 만든다).
@@ -396,6 +466,10 @@ Resources:
   UserInitLogs: { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${UserInitFunction}", RetentionInDays: !Ref LogRetentionDays } }
   ProfileLogs:  { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${ProfileFunction}", RetentionInDays: !Ref LogRetentionDays } }
   RankingLogs:  { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${RankingFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  ProfileUpdateLogs: { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${ProfileUpdateFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  DexRegisterLogs:   { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${DexRegisterFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  RankingsLogs:      { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${RankingsFunction}", RetentionInDays: !Ref LogRetentionDays } }
+  PolicyLogs:        { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${PolicyFunction}", RetentionInDays: !Ref LogRetentionDays } }
 
   # 게임 Lambda 오류가 5분 동안 5건 이상이면 알람.
   GameErrorsAlarm:
@@ -430,7 +504,9 @@ Resources:
                 ["AWS/Lambda","Invocations","FunctionName","${FishFunction}"],
                 ["...","${SellFunction}"],["...","${UpgradeFunction}"],
                 ["...","${MarketFunction}"],["...","${RealtimeFunction}"],
-                ["...","${ProfileFunction}"],["...","${RankingFunction}"]]}},
+                ["...","${ProfileFunction}"],["...","${RankingFunction}"],
+                ["...","${ProfileUpdateFunction}"],["...","${DexRegisterFunction}"],
+                ["...","${RankingsFunction}"],["...","${PolicyFunction}"]]}},
             {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{
               "title":"Lambda 오류·스로틀","region":"${AWS::Region}","stat":"Sum","period":60,"view":"timeSeries",
               "metrics":[

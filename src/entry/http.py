@@ -61,6 +61,27 @@ def to_read_event(event: dict) -> dict | None:
     return {"requestContext": event.get("requestContext") or {}}
 
 
+def has_query(event: dict) -> bool:
+    return bool(event.get("rawQueryString") or event.get("queryStringParameters"))
+
+
+def to_rankings_event(event: dict) -> dict | None:
+    """GET /rankings/{kind}: 경로의 kind 와 원본 쿼리 문자열을 그대로 넘긴다.
+
+    queryStringParameters 는 같은 이름이 여러 번 오면 합쳐 버리므로 쓰지 않는다.
+    page·size 검사(중복 포함)는 B 가 rawQueryString 으로 한다.
+    """
+    headers = {str(k).lower() for k in (event.get("headers") or {})}
+    path = event.get("pathParameters") or {}
+    if event.get("body") not in (None, "") or "idempotency-key" in headers or set(path) != {"kind"}:
+        return None
+    return {
+        "requestContext": event.get("requestContext") or {},
+        "pathParameters": {"kind": path["kind"]},
+        "rawQueryString": event.get("rawQueryString") or "",
+    }
+
+
 def invalid_input_envelope() -> dict:
     return {"request_id": str(uuid.uuid4()), "ok": False, "data": None, "error_code": "invalid_input"}
 

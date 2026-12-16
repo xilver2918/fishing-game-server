@@ -1,6 +1,6 @@
 # C 담당 계획과 진행 상황
 
-기준일 2026-12-14. 분담표(`분담.txt`)의 C 항목별로 정리했습니다.
+기준일 2026-12-16. 분담표(`분담.txt`)의 C 항목별로 정리했습니다.
 
 ## 진행 상황
 
@@ -14,12 +14,18 @@
 | 배포 자동화 | GitHub Actions 수동 배포 (B ZIP 빌드 → 조립 → sam deploy → seed) | `.github/workflows/deploy.yml` |
 | 부하 테스트 | 테스트 계정 생성, 가상 플레이어 스크립트 | `loadtest/` |
 | B 인계 (Step 12) | `GET /me`·`GET /ranking` 래퍼와 경로, 랭킹 GSI, 쿨다운 429, 시세 민감도 0.005. 로컬 확인 완료, **배포 대기** | `src/entry/rest.py`, `template.yaml` |
+| B 인계 (Step 13) | `PUT /me/profile`·`POST /dex/register`·`GET /rankings/{kind}`·`GET /policy` 래퍼와 경로, `GameLeaderboardIndex`, CORS PUT, 정책 로더(`load_public_policy`). 로컬 확인 완료, **배포 대기** | `src/entry/rest.py`, `template.yaml` |
 | A 요청 (online-setup.md 4절) | CORS 좁힘, 같은 방 재입장 위치 유지, catch `eventId`. 로컬 확인 완료, **배포 대기** | `template.yaml`, `src/realtime/` |
 | 발표 아키텍처·비용 | 아직 | 아래 「발표 자료」 |
 
 12/13 첫 배포와 실제 호출 시험(낚시·판매·강화·시세·WebSocket)을 마쳤습니다. 12/14 변경분은 Lab 을 켜고 다시 배포해야 합니다.
 
-배포 기록: B `b03bd96`, ZIP SHA-256 `6102e21efb83efae67d09a649287bda126aaebd531540b478b0ea3384bfe56bb` (B 의 `scripts.build_lambda` 로 다시 만든 것).
+배포 기록: B `e6229a4` 를 `git archive` 로 꺼내 빌드한 ZIP. 18,172,517 bytes, SHA-256 `44a2cd0bb52ca168732d8a3d4b0a898d0598dc23264bc50c091618a95a829478` — B 가 `docs/handoff-infrastructure.md` 에 적은 값과 같음을 확인(12/16).
+
+**다음 배포는 두 번에 나눕니다.** 지금 실제 테이블에는 GSI 가 없고, DynamoDB 는 한 번의 배포에서 GSI 를 하나만 추가할 수 있습니다.
+1. `sam deploy --parameter-overrides LeaderboardIndex=false` → SalesRevenueRankingIndex 만 추가, ACTIVE 확인
+2. `sam deploy` → GameLeaderboardIndex 추가, ACTIVE 확인
+3. `scripts/seed.py` 다시 실행(정책이 이미 있으면 그대로) 후 B 의 Step 14 체크리스트로 공동 확인
 
 ## 다음 순서
 
@@ -47,7 +53,8 @@ C 코드에 임시값으로 넣어 두고 합의되면 바꿀 것들입니다.
 | REST 경로·헤더 | `POST /fish /sell /upgrade`, `Authorization`, `Idempotency-Key` (클라이언트 임시값과 같음) | A·B |
 | HTTP 상태 코드 | 200 / 400 / 401 / 404 / 409(잔액·재고 부족, 충돌) / 503(재시도 대상) / 500 — 본문은 B 의 봉투 그대로 | A |
 | 실시간 메시지 | 클라이언트 제안안 그대로 + 새로 `market`, `rare_catch` | A |
-| 조회 API | `GET /me`, `GET /ranking`(판매 수익) 추가. A 가 요청한 랭킹 5종·`PUT /me/profile`·`GET /policy` 는 B 결정 대기 | A·B |
+| 조회 API | `GET /me`, `GET /ranking`, `GET /rankings/{kind}`, `GET /policy`, `PUT /me/profile`, `POST /dex/register` 모두 연결 | A |
+| 시세 주기 | `market_cycle_seconds: 60` = 템플릿 `rate(1 minute)` (테스트가 둘이 같은지 확인) | B |
 
 ## 알려진 한계
 

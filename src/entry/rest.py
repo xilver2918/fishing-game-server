@@ -10,11 +10,26 @@ import boto3
 from fishing_game.common.errors import ResourceNotFoundError
 from fishing_game.config.balance import BalanceSettings
 from fishing_game.config.dynamodb import DynamoDBSettings
-from fishing_game.handler import fishing, profile, ranking, sell, upgrade
+from fishing_game.config.public_policy import MarketSettings, PublicPolicySettings
+from fishing_game.handler import (
+    dex_register,
+    fishing,
+    policy,
+    profile,
+    profile_update,
+    ranking,
+    rankings,
+    sell,
+    upgrade,
+)
 from fishing_game.handler.authentication import AuthenticatedUser
 from fishing_game.handler.runtime import (
+    DexRuntime,
     FishingRuntime,
+    LeaderboardRuntime,
+    PolicyRuntime,
     ProfileRuntime,
+    ProfileUpdateRuntime,
     RankingRuntime,
     SaleRuntime,
     UserRuntime,
@@ -26,14 +41,16 @@ from fishing_game.service.fishing import FishingEngine
 
 from entry.http import (
     catch_event_id,
+    has_query,
     invalid_input_envelope,
     request_fish_id,
     to_backend_event,
     to_http_response,
+    to_rankings_event,
     to_read_event,
     verified_subject,
 )
-from entry.settings import fish_catalog, is_rare
+from entry.settings import fish_catalog, game_config, game_config_decimal, is_rare, upgrade_paths
 
 
 def authenticate(evidence: object) -> AuthenticatedUser | None:
@@ -67,9 +84,41 @@ def _single_fish(_result) -> int:
     return 1
 
 
+@cache
+def _rare_fish_ids() -> frozenset[str]:
+    return frozenset(fish_id for fish_id in fish_catalog() if is_rare(fish_id))
+
+
+@cache
+def load_public_policy() -> PublicPolicySettings:
+    """GET /policy 에 보여 줄 서버 정책. 값은 실제로 쓰는 것과 같은 출처에서 읽는다.
+
+    초기 잔액 = 사용자 초기화(new_user), 시세 비율 = 시세 계산(market_policy),
+    주기 = 스케줄(market_cycle_seconds), 강화 단계 = 시드(upgrades). 비용·버전은 B 가 DynamoDB 에서 읽는다.
+    """
+    exact = game_config_decimal()
+    rule = exact["market_policy"]
+    return PublicPolicySettings(
+        initial_balance=int(game_config()["new_user"]["balance"]),
+        market=MarketSettings(
+            cycle_seconds=int(exact["market_cycle_seconds"]),
+            supply_sensitivity=rule["sensitivity_ratio"],
+            recovery_rate=rule["recovery_rate"],
+            min_price_multiplier=rule["min_price_ratio"],
+            max_price_multiplier=rule["max_price_ratio"],
+        ),
+        upgrade_paths=upgrade_paths(),
+    )
+
+
 def fish_handler(event, context):
     # 쿨다운(FISHING_COOLDOWN_MS)은 B 의 FishingRuntime 기본값이 환경변수에서 읽는다.
-    runtime = FishingRuntime(authenticate=authenticate, engine=_engine(), reward_quantity=_single_fish)
+    runtime = FishingRuntime(
+        authenticate=authenticate,
+        engine=_engine(),
+        reward_quantity=_single_fish,
+        rare_fish_ids=_rare_fish_ids(),
+    )
     backend_event = to_backend_event(event)
     envelope = fishing.lambda_handler(backend_event, context, runtime=runtime)
     if envelope.get("ok"):
@@ -117,3 +166,38 @@ def profile_handler(event, context):
 def ranking_handler(event, context):
     """GET /ranking: 누적 판매 수익 상위 10명 (FISHING_RANKING_INDEX)."""
     return _read(event, context, ranking.lambda_handler, RankingRuntime(authenticate=authenticate))
+
+
+def policy_handler(event, context):
+    """GET /policy: 강화 비용표·시세 정책·신규 잔액."""
+    return _read(
+        event, context, policy.lambda_handler,
+        PolicyRuntime(authenticate=authenticate, settings=load_public_policy),
+    )
+
+
+def profile_update_handler(event, context):
+    """PUT /me/profile {"look": 0~7}. Idempotency-Key 는 선택."""
+    if has_query(event):
+        return to_http_response(invalid_input_envelope())
+    return to_http_response(
+        profile_update.lambda_handler(
+            to_backend_event(event), context, runtime=ProfileUpdateRuntime(authenticate=authenticate)
+        )
+    )
+
+
+def dex_register_handler(event, context):
+    """POST /dex/register {"fishId"}. 서버 카탈로그에 있는 물고기만 받는다."""
+    runtime = DexRuntime(authenticate=authenticate, allowed_fish_ids=frozenset(fish_catalog()))
+    return to_http_response(dex_register.lambda_handler(to_backend_event(event), context, runtime=runtime))
+
+
+def rankings_handler(event, context):
+    """GET /rankings/{kind}?page=&size=. kind: B 의 RankingKind (catches, rare, earnings, rod, dex)."""
+    rankings_event = to_rankings_event(event)
+    if rankings_event is None:
+        return to_http_response(invalid_input_envelope())
+    return to_http_response(
+        rankings.lambda_handler(rankings_event, context, runtime=LeaderboardRuntime(authenticate=authenticate))
+    )

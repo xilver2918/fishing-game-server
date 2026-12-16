@@ -2,6 +2,7 @@
 
 import json
 import os
+from decimal import Decimal
 from functools import cache
 from pathlib import Path
 
@@ -12,15 +13,38 @@ _CANDIDATES = (
 )
 
 
+def _config_path() -> Path:
+    override = os.environ.get("FISHING_GAME_CONFIG")
+    for path in (Path(override),) if override else _CANDIDATES:
+        if path.is_file():
+            return path
+    raise RuntimeError("config/game.json not found")
+
+
 @cache
 def game_config() -> dict:
-    override = os.environ.get("FISHING_GAME_CONFIG")
-    paths = (Path(override),) if override else _CANDIDATES
-    for path in paths:
-        if path.is_file():
-            with path.open(encoding="utf-8") as file:
-                return json.load(file)
-    raise RuntimeError("config/game.json not found")
+    with _config_path().open(encoding="utf-8") as file:
+        return json.load(file)
+
+
+@cache
+def game_config_decimal() -> dict:
+    """같은 파일을 소수는 Decimal 로 읽는다. GET /policy 표시용 (시세 계산은 game_config 그대로)."""
+    with _config_path().open(encoding="utf-8") as file:
+        return json.load(file, parse_float=Decimal)
+
+
+def upgrade_paths() -> tuple[tuple[str, tuple[int, ...]], ...]:
+    """시드하는 강화 표(upgrades)를 대상별 단계 순서로 바꾼다. 예: ("rod", (0, 1, 2, 3, 4, 5))."""
+    paths = []
+    for target, steps in game_config()["upgrades"].items():
+        states = [int(steps[0]["state"])]
+        for step in steps:
+            if int(step["state"]) != states[-1]:
+                raise RuntimeError(f"upgrades.{target} is not one chain")
+            states.append(int(step["next_state"]))
+        paths.append((target, tuple(states)))
+    return tuple(paths)
 
 
 def fish_catalog() -> dict[str, dict]:

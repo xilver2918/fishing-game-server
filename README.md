@@ -16,7 +16,10 @@
    ▼                      ▼                     ▼                            ▼
  S3 (HTTPS 공개 읽기)  Cognito User Pool    HTTP API (JWT 권한 부여자)     WebSocket API ($connect 권한 부여자)
                           │ 가입 확인            │ POST /fish /sell /upgrade    │ join · move · state · ping
-                          │                     │ GET /me /ranking             │
+                          │                     │ GET /me /ranking /policy     │
+                          │                     │ GET /rankings/{kind}         │
+                          │                     │ PUT /me/profile              │
+                          │                     │ POST /dex/register           │
                           ▼                     ▼                            ▼
                      user_init Lambda      entry.rest ──▶ B 핸들러        realtime.handler
                           │                     │   (runtime= 주입)          │
@@ -34,7 +37,9 @@ B의 코드는 고치지 않습니다. B의 Lambda ZIP 위에 C의 `entry/`·`re
 | 함수 | 핸들러 | 하는 일 |
 |---|---|---|
 | fish / sell / upgrade | `entry.rest.*_handler` | Cognito `sub` → B의 `AuthenticatedUser`, B 핸들러를 `runtime=`으로 호출, 봉투 → HTTP 상태 코드 |
-| me / ranking | `entry.rest.profile_handler`, `ranking_handler` | 본문·쿼리 없는 GET 만 받아 B 의 읽기 핸들러에 `requestContext` 만 넘김 |
+| me / ranking / policy | `entry.rest.profile_handler`, `ranking_handler`, `policy_handler` | 본문·쿼리 없는 GET 만 받아 B 의 읽기 핸들러에 `requestContext` 만 넘김. 정책은 `config/game.json` 에서 조립 |
+| rankings | `entry.rest.rankings_handler` | 경로 `kind` 와 원본 쿼리 문자열만 B 에 넘김 |
+| profile-update / dex-register | `entry.rest.profile_update_handler`, `dex_register_handler` | 외형 저장, 도감 등록 (본문 + `Idempotency-Key`) |
 | market | `entry.market.lambda_handler` | 1분마다 물고기별 `refresh_market` (주기 = 현재 주기 + 1), 새 시세 전체 방송 |
 | user-init | `entry.user_init.lambda_handler` | Cognito 가입 확인 직후 `USER#<sub>/META`, `UPG#rod` 생성 |
 | ws-authorizer | `realtime.authorizer.lambda_handler` | `?token=` 의 Cognito 토큰 RS256 검증(표준 라이브러리만 사용) |
@@ -76,6 +81,8 @@ cd ..\fishing-game-server
 py -3.13 scripts\package.py --backend-zip ..\fishing-game-backend\dist\fishing-game-lambda.zip
 
 # 3) 배포 (처음엔 변경 목록을 보여 주고 확인을 받습니다)
+#    GSI 가 하나도 없는 테이블이면 한 번에 하나만 추가할 수 있어 두 번 나눈다:
+#    sam deploy --parameter-overrides LeaderboardIndex=false   → 그다음 아래 sam deploy
 sam deploy
 
 # 4) 첫 시세·강화 정책

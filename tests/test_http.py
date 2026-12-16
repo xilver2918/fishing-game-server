@@ -8,6 +8,7 @@ from entry.http import (
     request_fish_id,
     to_backend_event,
     to_http_response,
+    to_rankings_event,
     to_read_event,
     verified_subject,
 )
@@ -112,6 +113,19 @@ class ReadEventTest(unittest.TestCase):
         for extra in [{"body": "{}"}, {"rawQueryString": "a=1"}, {"queryStringParameters": {"a": "1"}},
                       {"headers": {"Idempotency-Key": "k"}}]:
             self.assertIsNone(to_read_event({"requestContext": {}, **extra}), extra)
+
+
+class RankingsEventTest(unittest.TestCase):
+    def test_keeps_kind_and_raw_query(self):
+        event = {"requestContext": {"a": 1}, "pathParameters": {"kind": "rod"}, "rawQueryString": "page=1&page=2",
+                 "queryStringParameters": {"page": "1,2"}, "headers": {"Authorization": "Bearer x"}}
+        self.assertEqual(to_rankings_event(event), {"requestContext": {"a": 1}, "pathParameters": {"kind": "rod"},
+                                                    "rawQueryString": "page=1&page=2"})
+
+    def test_rejects(self):
+        for event in [{"pathParameters": {}}, {"pathParameters": {"kind": "rod"}, "body": "{}"},
+                      {"pathParameters": {"kind": "rod"}, "headers": {"Idempotency-Key": "k"}}]:
+            self.assertIsNone(to_rankings_event(event), event)
 
 
 class CatchEventIdTest(unittest.TestCase):

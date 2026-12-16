@@ -17,6 +17,8 @@
     "starlight_koi": {"weight": 1.5, "base_price": 300,  "rare": true},
     "golden_carp":   {"weight": 0.5, "base_price": 1000, "rare": true}
   },
+  "_market_cycle_seconds": "template.yaml MarketFunction 의 Schedule rate(1 minute) 와 같아야 한다 (tests/test_settings.py 가 확인)",
+  "market_cycle_seconds": 60,
   "market_policy": {
     "min_price_ratio": 0.5,
     "max_price_ratio": 2.0,
