@@ -1,9 +1,22 @@
-# 수동 실행 배포. Learner Lab 자격 증명은 세션마다(약 4시간) 바뀌므로
-# 배포 전에 저장소 Settings → Secrets 의 세 값을 Learner Lab 「AWS Details」 값으로 갱신한다.
+# 배포 자동화: main 에 서버 코드가 push 되면 테스트 → B ZIP 빌드 → 조립 → sam deploy → 초기 데이터.
+# 수동 실행(Actions → deploy → Run workflow)도 된다.
+# Learner Lab 자격 증명은 세션마다(약 4시간) 바뀌므로 배포 전에
+# 저장소 Settings → Secrets and variables → Actions 의 세 값을 Learner Lab 「AWS Details」 값으로 갱신한다.
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN
+# Lab 이 꺼져 있거나 키가 만료되면 deploy 단계가 실패한다(테스트 단계는 그대로 돈다).
 name: deploy
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "config/**"
+      - "template.yaml"
+      - "scripts/package.py"
+      - "scripts/seed.py"
+      - "tests/**"
+      - ".github/workflows/deploy.yml"
   workflow_dispatch:
     inputs:
       stage:
@@ -22,8 +35,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # push 로 실행되면 inputs 가 비어 있어 기본값을 쓴다.
+  STAGE: ${{ inputs.stage || 'dev' }}
+  BACKEND_REF: ${{ inputs.backend_ref || 'main' }}
+  SEED: ${{ github.event_name == 'push' || inputs.seed }}
+
 concurrency:
-  group: deploy-${{ inputs.stage }}
+  group: deploy-${{ inputs.stage || 'dev' }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: yohan-Park0713/fishing-game-backend
-          ref: ${{ inputs.backend_ref }}
+          ref: ${{ env.BACKEND_REF }}
           path: backend
 
       - uses: actions/setup-python@v5
@@ -72,23 +91,29 @@ jobs:
           aws-region: us-east-1
 
       - name: sam deploy
+        env:
+          # 저장소 Settings → Secrets and variables → Actions → Variables 의 ALERT_EMAIL (선택).
+          # 넘기지 않은 파라미터는 템플릿 기본값으로 돌아가므로, 알림 메일 구독을 유지하려면 여기서 넘긴다.
+          ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
         run: |
+          OVERRIDES="StageName=${STAGE}"
+          if [ -n "$ALERT_EMAIL" ]; then OVERRIDES="$OVERRIDES AlertEmail=$ALERT_EMAIL"; fi
           sam deploy \
             --template-file template.yaml \
-            --stack-name fishing-game-${{ inputs.stage }} \
-            --parameter-overrides StageName=${{ inputs.stage }} \
+            --stack-name fishing-game-${STAGE} \
+            --parameter-overrides $OVERRIDES \
             --capabilities CAPABILITY_IAM \
             --resolve-s3 \
             --no-confirm-changeset \
             --no-fail-on-empty-changeset
 
       - name: 초기 데이터
-        if: ${{ inputs.seed }}
+        if: ${{ env.SEED == 'true' }}
         run: |
           python -m pip install boto3
-          python scripts/seed.py --table fishing-game-${{ inputs.stage }}
+          python scripts/seed.py --table fishing-game-${STAGE}
 
       - name: 출력값
         run: |
-          aws cloudformation describe-stacks --stack-name fishing-game-${{ inputs.stage }} \
+          aws cloudformation describe-stacks --stack-name fishing-game-${STAGE} \
             --query "Stacks[0].Outputs[].[OutputKey,OutputValue]" --output table

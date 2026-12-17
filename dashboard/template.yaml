@@ -1,0 +1,175 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  물때 운영 대시보드 - EC2 Auto Scaling 그룹(2개 가용영역) + Application Load Balancer.
+  게임 스택과 따로 만들고 지운다(시연할 때만 켜 둔다).
+  scripts/dashboard.py 가 __APP_GZ_B64__ 자리에 dashboard/app.py(gzip+base64)를 넣어 배포한다.
+
+# 수업 연결: 04~06강 EC2, 11강 VPC·보안 그룹, 14·15강 ELB·Auto Scaling(고가용성).
+# Learner Lab 은 IAM 역할을 만들 수 없어 미리 있는 LabInstanceProfile(LabRole)을 EC2 에 붙인다.
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: 서로 다른 가용영역의 서브넷 2개 이상
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  AllowedCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: 대시보드에 접속할 수 있는 주소 범위. 내 IP 로 좁히려면 x.x.x.x/32
+  GameTable:
+    Type: String
+  ConnectionsTable:
+    Type: String
+  FishJson:
+    Type: String
+    Description: '[[id, 이름, 기준가, 희귀], ...]'
+  MinSize:
+    Type: Number
+    Default: 2
+  MaxSize:
+    Type: Number
+    Default: 4
+  RequestsPerTarget:
+    Type: Number
+    Default: 300
+    Description: 서버 1대가 1분에 받을 목표 요청 수. 넘으면 서버를 늘린다.
+
+Resources:
+  # ALB 는 인터넷에서 80 번만, EC2 는 ALB 에서 오는 8080 번만 받는다.
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: dashboard ALB
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref AllowedCidr }
+
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: dashboard EC2 (ALB only)
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !Ref AlbSecurityGroup }
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub fishing-dash-${StageName}
+      Scheme: internet-facing
+      Type: application
+      Subnets: !Ref SubnetIds
+      SecurityGroups: [!Ref AlbSecurityGroup]
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub fishing-dash-${StageName}
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 8080
+      TargetType: instance
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 10
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: "10" }
+
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - { Type: forward, TargetGroupArn: !Ref TargetGroup }
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub fishing-dash-${StageName}
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile: { Name: LabInstanceProfile }
+        SecurityGroupIds: [!Ref InstanceSecurityGroup]
+        MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled }
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{ Key: Name, Value: !Sub "fishing-dash-${StageName}" }]
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euxo pipefail
+            dnf install -y python3-boto3 || { dnf install -y python3-pip && pip3 install boto3; }
+            mkdir -p /opt/dash
+            echo '__APP_GZ_B64__' | base64 -d | gunzip > /opt/dash/app.py
+            cat > /opt/dash/fish.json <<'FISH'
+            ${FishJson}
+            FISH
+            cat > /etc/systemd/system/dash.service <<'UNIT'
+            [Unit]
+            Description=Fishing ops dashboard
+            After=network-online.target
+            [Service]
+            User=ec2-user
+            Environment=AWS_REGION=${AWS::Region}
+            Environment=GAME_TABLE=${GameTable}
+            Environment=CONNECTIONS_TABLE=${ConnectionsTable}
+            Environment=PORT=8080
+            Environment=FISH_FILE=/opt/dash/fish.json
+            ExecStart=/usr/bin/python3 /opt/dash/app.py
+            Restart=always
+            RestartSec=2
+            [Install]
+            WantedBy=multi-user.target
+            UNIT
+            systemctl daemon-reload
+            systemctl enable --now dash
+
+  AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      AutoScalingGroupName: !Sub fishing-dash-${StageName}
+      VPCZoneIdentifier: !Ref SubnetIds
+      MinSize: !Ref MinSize
+      MaxSize: !Ref MaxSize
+      DesiredCapacity: !Ref MinSize
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 120
+      DefaultInstanceWarmup: 60
+      TargetGroupARNs: [!Ref TargetGroup]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+
+  # 서버 1대당 1분 요청 수가 목표를 넘으면 서버를 늘리고, 줄면 다시 줄인다.
+  RequestScaling:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref AutoScalingGroup
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        TargetValue: !Ref RequestsPerTarget
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ALBRequestCountPerTarget
+          ResourceLabel: !Join ["/", [!GetAtt LoadBalancer.LoadBalancerFullName, !GetAtt TargetGroup.TargetGroupFullName]]
+
+Outputs:
+  DashboardUrl:
+    Value: !Sub http://${LoadBalancer.DNSName}/
+  AutoScalingGroupName:
+    Value: !Ref AutoScalingGroup
+  TargetGroupArn:
+    Value: !Ref TargetGroup

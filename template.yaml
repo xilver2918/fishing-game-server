@@ -24,6 +24,10 @@ Parameters:
     Description: >
       GameLeaderboardIndex 를 만들지. DynamoDB 는 한 번의 배포에서 GSI 를 하나만 추가할 수 있어,
       GSI 가 하나도 없는 테이블에서는 먼저 "false" 로 배포한 뒤 기본값으로 다시 배포한다.
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: 오류 알람을 받을 메일 주소. 비우면 SNS 주제만 만들고 구독은 만들지 않는다. 배포 뒤 받은 메일의 확인 링크를 눌러야 한다.
   FishingCooldownMs:
     Type: String
     Default: "0"
@@ -36,6 +40,7 @@ Parameters:
 Conditions:
   UseLabRole: !Equals [!Ref ExecutionRoleArn, ""]
   HasLeaderboardIndex: !Equals [!Ref LeaderboardIndex, "true"]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
 
 Globals:
   Function:
@@ -99,6 +104,9 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: expires_at
         Enabled: true
+      # 시점 복구(PITR): 최근 35일 안의 원하는 초 단위 시점으로 새 테이블에 복원할 수 있다.
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
 
   # C 담당: WebSocket 연결 정보. 방(room)·사용자별로 찾는 GSI 두 개.
   ConnectionsTable:
@@ -438,6 +446,14 @@ Resources:
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      # 버전 관리: 덮어쓰거나 지운 게임 파일을 이전 버전으로 되돌릴 수 있다. 이전 버전은 7일 뒤 지운다.
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 7 }
 
   # 읽기(GetObject)만 공개한다. 목록 조회·쓰기는 공개하지 않는다.
   WebBucketPolicy:
@@ -467,11 +483,48 @@ Resources:
   PolicyLogs:        { Type: AWS::Logs::LogGroup, Properties: { LogGroupName: !Sub "/aws/lambda/${PolicyFunction}", RetentionInDays: !Ref LogRetentionDays } }
 
   # 게임 Lambda 오류가 5분 동안 5건 이상이면 알람.
+  # 알람 → SNS → 메일
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub fishing-${StageName}-alerts
+      DisplayName: Fishing game alerts
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # HTTP API 가 5분 동안 5xx 를 5번 이상 돌려주면 알람.
+  ApiServerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub fishing-${StageName}-api-5xx
+      AlarmDescription: REST API 서버 오류(5xx) 증가
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - { Name: ApiId, Value: !Ref HttpApi }
+        - { Name: Stage, Value: !Ref StageName }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
   GameErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: !Sub fishing-${StageName}-lambda-errors
       AlarmDescription: 게임 Lambda 오류 증가
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
       ComparisonOperator: GreaterThanOrEqualToThreshold
       EvaluationPeriods: 1
       Threshold: 5
@@ -536,6 +589,11 @@ Resources:
         }
 
 Outputs:
+  AlertTopicArn:
+    Description: 오류 알람 SNS 주제
+    Value: !Ref AlertTopic
+  ConnectionsTableName:
+    Value: !Ref ConnectionsTable
   RestApiUrl:
     Description: Godot config/backend.cfg [backend] base_url
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
