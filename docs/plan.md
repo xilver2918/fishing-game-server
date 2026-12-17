@@ -30,7 +30,20 @@
 2. `sam deploy` → GameLeaderboardIndex 추가, ACTIVE 확인
 3. `scripts/seed.py` 다시 실행(정책이 이미 있으면 그대로) 후 B 의 Step 14 체크리스트로 공동 확인
 
-## 다음 순서
+## 팀별 남은 일 (2026-12-17 기준)
+
+기능 구현은 세 사람 모두 끝났습니다. 남은 것은 수치 확정, 코드 정리, 발표 준비입니다.
+
+| 담당 | 끝난 것 | 남은 것 |
+|---|---|---|
+| A 게임 | 화면·연출·UI, 로그인, WebSocket, 새 기능 화면 연결, 웹 빌드 v3 | v2·v3 코드를 GitHub 에 푸시. `eventId` 중복 거르기(선택) |
+| B 백엔드 | 판정·판매·강화·시세, 내 정보·외형·도감·랭킹·정책, DynamoDB 설계, 멱등성·트랜잭션 | 밸런스 수치 확정(지금은 `draft-1` 잠정값). `feature/admin-center` 브랜치 사용 여부 |
+| C 인프라 | 배포, Cognito, API Gateway, 실시간 알림, EventBridge, CloudWatch, 실서버·화면 테스트 | 부하 테스트 실행, GitHub Actions 배포 실제 실행, 발표 C 파트(아키텍처·비용) |
+| 공동 | | 낚시 쿨다운 사용 여부, 닉네임 변경의 랭킹 반영 여부, 발표 자료 분담 |
+
+발표 직전 C 할 일: 테스트 데이터 정리 여부 결정, CORS 의 localhost 두 줄 삭제 후 배포, 당일 30분 전 Lab 켜고 로그인 확인(문제 시 `/offline/` 으로 시연).
+
+## 다음 순서 (초기 계획, 1~4 완료)
 
 1. ~~**Learner Lab 에서 첫 배포**~~ (완료, CloudFront 만 막혀 S3 웹사이트로 변경): `sam deploy` 가 통과하는지, 특히 Cognito 트리거·WebSocket 권한 부여자가 Lab 권한으로 만들어지는지 확인. 막히는 리소스가 있으면 기록하고 대체안을 정합니다.
 2. **B 와 함께 실제 호출 시험**: Postman 이나 `curl` 로 가입 → 토큰 → `/fish` → `/sell` → `/upgrade` 를 돌려 보고 CloudWatch 로그 확인. B 의 체크리스트에 있는 Linux 콜드 스타트 import, `ALL_OLD` 반환, 타임아웃도 이때 확인합니다.
