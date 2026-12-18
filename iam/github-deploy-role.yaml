@@ -1,0 +1,89 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: GitHub Actions deploy role (OIDC, no stored keys) for the fishing game stack.
+
+# GitHub 에 AWS 키를 저장하지 않는다. 아래 저장소의 main 브랜치에서 실행된 Actions 만
+# 실행할 때마다 짧게 쓰는 임시 권한을 받는다.
+# 게임 데이터 테이블·사용자 풀·버킷·스택 삭제와 권한 변경은 막는다.
+
+Parameters:
+  Subject:
+    Type: String
+    Description: GitHub OIDC 토큰의 sub. 저장소와 브랜치를 정확히 적는다.
+  GameRoleArn:
+    Type: String
+    Description: 게임 Lambda 실행 역할(iam/execution-role.yaml 의 RoleArn). 이 역할만 넘길 수 있다.
+
+Resources:
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHubProvider }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref Subject
+      Policies:
+        - PolicyName: deploy-game
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: DeployServices
+                Effect: Allow
+                Action:
+                  - cloudformation:*
+                  - lambda:*
+                  - apigateway:*
+                  - cognito-idp:*
+                  - events:*
+                  - logs:*
+                  - sns:*
+                  - cloudwatch:*
+                  - s3:*
+                  - dynamodb:Describe*
+                  - dynamodb:List*
+                  - dynamodb:CreateTable
+                  - dynamodb:UpdateTable
+                  - dynamodb:UpdateTimeToLive
+                  - dynamodb:UpdateContinuousBackups
+                  - dynamodb:TagResource
+                  - dynamodb:UntagResource
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                Resource: "*"
+                Condition:
+                  StringEquals: { aws:RequestedRegion: !Ref AWS::Region }
+              - Sid: PassOnlyGameRole
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Ref GameRoleArn
+                Condition:
+                  StringEquals: { iam:PassedToService: lambda.amazonaws.com }
+              - Sid: NeverDeleteGame
+                Effect: Deny
+                Action:
+                  - cloudformation:DeleteStack
+                  - cognito-idp:DeleteUserPool
+                  - cognito-idp:AdminDeleteUser
+                  - s3:DeleteBucket
+                  - s3:DeleteObjectVersion
+                Resource: "*"
+              - Sid: NeverTouchIamStacks
+                Effect: Deny
+                Action: [cloudformation:UpdateStack, cloudformation:CreateChangeSet, cloudformation:ExecuteChangeSet]
+                Resource: !Sub arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/fishing-iam-*
+
+Outputs:
+  RoleArn:
+    Value: !GetAtt DeployRole.Arn
