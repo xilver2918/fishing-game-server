@@ -10,6 +10,7 @@
 import argparse
 import asyncio
 import json
+import multiprocessing
 import random
 import statistics
 import time
@@ -32,6 +33,12 @@ class Stats:
         self.counts[name] = self.counts.get(name, 0) + 1
         if ms is not None:
             self.latency.setdefault(name, []).append(ms)
+
+    def merge(self, other: "Stats") -> None:
+        for name, n in other.counts.items():
+            self.counts[name] = self.counts.get(name, 0) + n
+        for name, values in other.latency.items():
+            self.latency.setdefault(name, []).extend(values)
 
     def summary(self) -> dict:
         result = {"counts": self.counts, "latency_ms": {}}
@@ -81,8 +88,9 @@ async def player(index: int, token: str, args, stats: Stats, stop: float) -> Non
 
             async def reader():
                 async for raw in ws:
-                    kind = json.loads(raw).get("type", "?")
-                    stats.add(f"recv_{kind}")
+                    message = json.loads(raw)
+                    # API Gateway 가 직접 보내는 오류(한도 초과 등)에는 type 이 없다.
+                    stats.add(f"recv_{message['type']}" if "type" in message else f"gateway_{message.get('message', '?')}")
 
             reader_task = asyncio.create_task(reader())
             x, y = 600.0, 408.0
@@ -102,12 +110,15 @@ async def player(index: int, token: str, args, stats: Stats, stop: float) -> Non
         stats.add(f"error_{type(error).__name__}")
 
 
-async def main_async(args) -> dict:
-    tokens = json.loads((HERE / "tokens.json").read_text(encoding="utf-8"))[: args.players]
+async def run_shard(args, shard: list[tuple[int, str]]) -> Stats:
     stats = Stats()
     stop = time.time() + args.seconds
-    await asyncio.gather(*(player(i, t, args, stats, stop) for i, t in enumerate(tokens)))
-    return stats.summary() | {"players": len(tokens), "seconds": args.seconds, "move_hz": args.move_hz}
+    await asyncio.gather(*(player(i, t, args, stats, stop) for i, t in shard))
+    return stats
+
+
+def shard_entry(args, shard: list[tuple[int, str]]) -> Stats:
+    return asyncio.run(run_shard(args, shard))
 
 
 def main(argv=None) -> int:
@@ -119,9 +130,18 @@ def main(argv=None) -> int:
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--move-hz", type=float, default=5)
     parser.add_argument("--fish-every", type=float, default=8)
+    parser.add_argument("--procs", type=int, default=5, help="나눠 돌릴 프로세스 수")
     args = parser.parse_args(argv)
 
-    summary = asyncio.run(main_async(args))
+    tokens = json.loads((HERE / "tokens.json").read_text(encoding="utf-8"))[: args.players]
+    players = list(enumerate(tokens))
+    shards = [players[i :: args.procs] for i in range(min(args.procs, len(players)))]
+    stats = Stats()
+    # 수신량이 많아 한 프로세스로는 측정하는 PC 가 먼저 막힌다. 나눠서 돌리고 합친다.
+    with multiprocessing.Pool(len(shards)) as pool:
+        for part in pool.starmap(shard_entry, [(args, shard) for shard in shards]):
+            stats.merge(part)
+    summary = stats.summary() | {"players": len(tokens), "seconds": args.seconds, "move_hz": args.move_hz}
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     out = HERE / "results"
     out.mkdir(exist_ok=True)

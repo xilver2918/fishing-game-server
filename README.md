@@ -120,3 +120,14 @@ cfn-lint template.yaml
 - 세션이 끝나도 리소스는 남지만 Lab 크레딧이 줄어듭니다. EventBridge 가 1분마다 시세 Lambda 를 부르므로 쓰지 않을 때는 스택을 지우거나 규칙을 끕니다.
 
 남은 일과 팀 합의가 필요한 항목은 [docs/plan.md](docs/plan.md) 에 있습니다.
+
+## 다른 계정으로 옮기기 (Learner Lab → 개인 계정)
+
+12/18 부터 개인 계정의 시드니(ap-southeast-2)에서 운영합니다. Learner Lab 이 아닌 계정에는 LabRole 이 없어 역할을 먼저 만듭니다.
+
+1. `iam/execution-role.yaml` 을 스택 `fishing-iam-dev` 로 배포하고 출력값 `RoleArn` 을 확인합니다.
+2. `sam deploy --parameter-overrides "StageName=dev ExecutionRoleArn=<RoleArn>"`
+3. `python scripts/seed.py --table fishing-game-dev --region ap-southeast-2`
+4. `python scripts/repoint_build.py --src <온라인 웹 빌드> --out <새 폴더> --region ap-southeast-2` 로 서버 주소만 바꾼 뒤 `scripts/upload_web.py` 로 올립니다.
+
+다른 스크립트의 `--region` 기본값은 us-east-1 이므로 `--region ap-southeast-2` 를 붙입니다. 운영 대시보드(`dashboard/`)는 아직 LabInstanceProfile 을 써서 개인 계정에 맞게 고쳐야 합니다.

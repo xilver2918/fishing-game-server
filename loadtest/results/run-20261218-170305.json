@@ -1,0 +1,30 @@
+{
+  "counts": {
+    "ws_join": 17,
+    "sent_move": 4172,
+    "recv_joined": 204,
+    "recv_moved": 6412,
+    "fish_200": 104,
+    "recv_catch": 124,
+    "error_TimeoutError": 13,
+    "recv_left": 22,
+    "recv_error": 22
+  },
+  "latency_ms": {
+    "ws_join": {
+      "n": 17,
+      "p50": 258.1,
+      "p95": 292.4,
+      "max": 295.1
+    },
+    "fish_200": {
+      "n": 104,
+      "p50": 1274.2,
+      "p95": 1400.2,
+      "max": 5501.9
+    }
+  },
+  "players": 30,
+  "seconds": 60,
+  "move_hz": 5
+}

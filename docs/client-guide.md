@@ -72,7 +72,7 @@ B 의 Step 13 (2026-12-16 추가). 응답 모양은 B 의 `docs/api-contract.md`
 
 토큰이 없거나 틀리면 API Gateway 가 Lambda 전에 `401 {"message":"Unauthorized"}` 로 막습니다(B 봉투가 아님).
 
-- CORS 허용 출처: 게임 주소 `https://fishing-game-dev-webbucket-57spgmev9hw1.s3.us-east-1.amazonaws.com` 와 로컬 확인용 `http://localhost:8765`, `http://127.0.0.1:8765` (템플릿 `HttpApi` 의 `AllowOrigins`, 발표 때 localhost 두 줄 삭제).
+- CORS 허용 출처: 게임 주소 `https://fishing-game-dev-webbucket-hxtuusa4fevk.s3.ap-southeast-2.amazonaws.com` 와 로컬 확인용 `http://localhost:8765`, `http://127.0.0.1:8765` (템플릿 `HttpApi` 의 `AllowOrigins`, 발표 때 localhost 두 줄 삭제).
 - 멱등성 결과는 B 코드가 만료 시각을 쓰지 않아 **기한 없이** 보관됩니다. 클라이언트가 24시간 뒤 버리는 것과 충돌하지 않습니다.
 - 토큰 폐기(`RevokeToken`)는 앱 클라이언트 기본값(켜짐)입니다. API Gateway 접근 로그는 켜지 않았고 Lambda 는 쿼리스트링·토큰을 로그에 쓰지 않습니다.
 - Cognito 기본 메일은 하루 약 50통까지입니다. 팀 시험에는 충분하고, 부하 테스트 계정은 관리자 API 로 만들어 메일을 쓰지 않습니다.
@@ -111,5 +111,5 @@ room="harbor-1"
 - 내보내기 프리셋의 「리소스가 아닌 파일 포함」에 `*.cfg, *.json` 추가 (클라이언트 README 8번).
 - 내보낼 HTML 파일 이름을 `index.html` 로 합니다. 폴더째 C 에게 주면 `scripts/upload_web.py` 로 올립니다.
 - **스레드 지원(Thread Support)을 끄고** 내보냅니다. Learner Lab 에서 CloudFront 를 쓸 수 없어 S3 에 바로 올리는데, 여기서는 스레드에 필요한 COOP/COEP 헤더를 붙일 수 없습니다.
-- 게임 주소는 `https://fishing-game-dev-webbucket-57spgmev9hw1.s3.us-east-1.amazonaws.com/index.html` 입니다. **http 주소(s3-website)에서는 Godot 가 「Secure Context」 오류로 실행되지 않습니다.**
+- 게임 주소는 `https://fishing-game-dev-webbucket-hxtuusa4fevk.s3.ap-southeast-2.amazonaws.com/index.html` 입니다. **http 주소(s3-website)에서는 Godot 가 「Secure Context」 오류로 실행되지 않습니다.**
 - 2026-12-13 오프라인 모드 웹 빌드를 올려 이 주소에서 실행되는 것을 확인했습니다.

@@ -2,9 +2,10 @@
 
 물때 낚시 게임의 클라우드 인프라를 검증한 기록입니다. 자동 테스트는 실행을 마쳤고, 수동 테스트는 화면과 AWS 콘솔에서 직접 확인합니다.
 
-- 환경: AWS Academy Learner Lab, us-east-1, 스택 `fishing-game-dev`
-- 게임 주소: https://fishing-game-dev-webbucket-57spgmev9hw1.s3.us-east-1.amazonaws.com/index.html
-- 예비 오프라인 주소: https://fishing-game-dev-webbucket-57spgmev9hw1.s3.us-east-1.amazonaws.com/offline/index.html
+- 환경(12/18부터): 개인 AWS 계정, 시드니 ap-southeast-2, 스택 `fishing-game-dev`
+- 이전 환경: AWS Academy Learner Lab, us-east-1. 아래 1.1~1.7 과 2장의 결과는 이 환경에서 잰 것
+- 게임 주소: https://fishing-game-dev-webbucket-hxtuusa4fevk.s3.ap-southeast-2.amazonaws.com/index.html
+- 예비 오프라인 주소: https://fishing-game-dev-webbucket-hxtuusa4fevk.s3.ap-southeast-2.amazonaws.com/offline/index.html
 - 배포 기준(12/17): 백엔드(B) `d3b5754` Step 14.8 (Lambda ZIP SHA-256 `07c1cefc…eca9`, 18,172,863 bytes, B 인계 값과 일치), 웹 빌드 web-online-v4
 - 이전 배포(12/16): 백엔드 `e6229a4` (`44a2cd0b…9478`)
 
@@ -78,6 +79,68 @@
 | 알람 연결 | Lambda 오류·API 5xx 알람 → SNS 주제 | 연결 완료. 메일 수신 시험은 구독 등록 후 진행 |
 
 시험 뒤 대시보드 스택은 삭제했고 EC2·ALB·Auto Scaling·EIP·임시 테이블이 남지 않은 것을 확인했습니다.
+
+### 1.7 부하·과부하·롤백·콜드 스타트·비용 (2026-12-18)
+
+#### 부하 테스트
+
+가상 플레이어가 한 방에 접속해 초당 5번 움직이고 8초마다 낚시합니다. 인원별 60초(`loadtest/run.py`).
+
+| 인원 | 입장 성공 | 낚시 성공 | 낚시 응답 p50 / p95 | 초당 받은 이동 메시지 |
+|---|---|---|---|---|
+| 10명 | 10/10 | 59/59 | 0.94초 / 2.58초 | 약 190 |
+| 30명 | **17/30** | 104/104 | 1.27초 / 1.40초 | 약 107 |
+| 50명 | **40/50** | 240/240 | 1.42초 / 2.17초 | 약 186 |
+
+- 낚시 REST 요청은 실패가 없었고, Lambda 는 동시 실행 369개까지 자동으로 늘었습니다(계정 한도 400, 제한된 호출 0).
+- **병목은 실시간 메시지**입니다. 입장 실패는 환영 메시지를 10초 안에 받지 못한 경우입니다. 한 명이 움직이면 같은 방 모두에게 보내므로 메시지 수가 인원의 제곱으로 늘고, 템플릿의 WebSocket 한도(초당 200)에 걸렸습니다. 로그에 `TooManyRequestsException`, 지표에 분당 최대 약 19만 건의 거부가 남았습니다. DynamoDB 제한은 없었습니다.
+- 10명 중에도 로그에 한도 초과가 있었습니다. 시간대가 다른 인원별 수치는 단순 비교하지 마세요.
+- 대책: 한도를 올리기, 이동 전송을 줄이기(초당 10 → 5), 여러 이동을 묶어 보내기, 방 나누기. 메시지마다 과금되므로 한도만 크게 올리면 비용도 함께 늘어납니다.
+
+| 그래프 | 파일 |
+|---|---|
+| Lambda 동시 실행 | ![](captures/load-before-lambda-concurrency.png) |
+| WebSocket 메시지 | ![](captures/load-before-ws-messages.png) |
+| WebSocket 거부(429 포함) | ![](captures/load-before-ws-throttled.png) |
+
+#### 그 밖의 시험
+
+| 시험 | 방법 | 결과 |
+|---|---|---|
+| 과부하 차단 | `loadtest/burst.py` 로 10초간 초당 282회 `GET /policy` | 2,820회 중 1,117회 처리, 한도를 넘은 1,703회는 429. 3초 뒤 정상 요청 10/10 성공 ([그래프](captures/burst-api-requests.png)) |
+| 자동 롤백 | `scripts/rollback_demo.py`: 별도 스택에서 v1 → 일부러 실패하는 v2 배포 | 27초 만에 `UPDATE_ROLLBACK_COMPLETE`, 함수가 다시 v1 로 응답. 시연 스택 삭제 |
+| 콜드 스타트 | `loadtest/cold_start.py`: 쉬던 함수 5개의 첫 호출과 이후 10회 비교 | 첫 호출 2.4~2.7초, 이후 중앙값 0.25~0.28초(약 10배) |
+| 배포 자동화 | 12/17 push 로 실행된 첫 Actions | 테스트·B 빌드·조립 성공, AWS 키가 없어 배포 단계만 실패. Secrets 등록 뒤 재실행 필요 |
+
+#### 비용 (us-east-1 공개 단가, 무료 사용량 제외)
+
+부하 테스트 5분 구간(10·30·50명 각 60초 = 1.5인시)의 실제 사용량으로 계산했습니다.
+
+| 항목 | 사용량 | 비용 |
+|---|---|---|
+| WebSocket 메시지 | 54,340건 | $0.054 |
+| Lambda | 16,710회, 2,987 GB초 | $0.053 |
+| DynamoDB | 쓰기 36,512 · 읽기 25,304 단위 | $0.026 |
+| HTTP API | 403건 | $0.0004 |
+| **합계** | | **$0.134 → 1명 1시간 약 $0.09** |
+
+- 봇이 쉬지 않고 움직인 조건이라 실제 플레이보다 많습니다. 한편 한도 때문에 전달되지 못한 메시지는 빠져 있어, 한도를 올리면 같은 인원의 비용이 늘어납니다.
+- 비교: EC2 2대 + ALB 를 항상 켜 두면(운영 대시보드 구성, 공인 IPv4 4개 포함) 시간당 약 $0.063, **한 달 약 $46** 입니다(t3.micro $0.0104/시간 기준). 서버리스는 접속자가 없으면 1분마다 도는 시세 함수 정도만 과금됩니다. 이 조건에서는 월 약 520인시부터 상시 서버가 더 쌉니다.
+
+캡처 전체: [captures/](captures/) (게임 로그인, 운영 대시보드, 부하 그래프)
+
+### 1.8 개인 계정으로 이전 (2026-12-18)
+
+부하 테스트 5분 뒤(17:11) Learner Lab 계정이 비활성화되어 개인 AWS 계정에 다시 배포했습니다. 사유는 안내되지 않았지만 순간 사용량(Lambda 동시 실행 381)이 원인으로 추정됩니다. **Learner Lab 에서는 `loadtest/run.py` 를 많은 인원으로 돌리지 마세요.**
+
+| 항목 | 내용 |
+|---|---|
+| 옮긴 방법 | 같은 템플릿과 같은 B ZIP 을 새 계정에 배포. Lambda 권한은 LabRole 대신 게임 테이블·WebSocket·로그만 허용하는 전용 역할(`iam/execution-role.yaml`) |
+| 게임 빌드 | v4 를 다시 빌드하지 않고 서버 주소만 교체(`scripts/repoint_build.py`) |
+| 확인 | 실서버 27개 항목과 닉네임 11개 항목 모두 통과, Lambda 오류·제한 0건, 로그인 화면 표시 |
+| WebSocket 한도 | 초당 200 → 1,000. 올린 한도에서 부하 테스트는 다시 하지 않음 |
+| 남은 제약 | 새 계정의 Lambda 동시 실행 한도가 10. 1,000 으로 상향 신청, 심사 중. 그 전에는 2~3명 접속 권장 |
+| 옮기지 않은 것 | 이전 계정의 가입자·랭킹·게임 기록 |
 
 ## 2. 화면 테스트 결과 (2026-12-16, 직접 진행)
 

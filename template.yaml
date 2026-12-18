@@ -347,8 +347,9 @@ Resources:
       StageName: !Ref StageName
       AutoDeploy: true
       DefaultRouteSettings:
-        ThrottlingBurstLimit: 500
-        ThrottlingRateLimit: 200
+        # 서버가 보내는 메시지도 이 한도에 포함된다. 이동은 방 인원의 제곱으로 늘어 200 이면 5명부터 막혔다(12/18 부하 테스트).
+        ThrottlingBurstLimit: 1000
+        ThrottlingRateLimit: 1000
 
   # 브라우저 WebSocket 은 헤더를 못 넣으므로 ?token=<access token> 을 검증한다.
   WsAuthorizerFunction:

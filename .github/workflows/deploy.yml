@@ -58,7 +58,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      AWS_REGION: us-east-1
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -88,7 +88,7 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: us-east-1
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: sam deploy
         env:
@@ -97,6 +97,10 @@ jobs:
           ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
         run: |
           OVERRIDES="StageName=${STAGE}"
+          # 개인 계정은 iam/execution-role.yaml 로 만든 역할을 쓴다. 그 스택이 없으면(Learner Lab) LabRole 을 쓴다.
+          ROLE=$(aws cloudformation describe-stacks --stack-name fishing-iam-${STAGE} \
+            --query "Stacks[0].Outputs[?OutputKey=='RoleArn'].OutputValue" --output text 2>/dev/null || true)
+          if [ -n "$ROLE" ]; then OVERRIDES="$OVERRIDES ExecutionRoleArn=$ROLE"; fi
           if [ -n "$ALERT_EMAIL" ]; then OVERRIDES="$OVERRIDES AlertEmail=$ALERT_EMAIL"; fi
           sam deploy \
             --template-file template.yaml \
@@ -111,7 +115,7 @@ jobs:
         if: ${{ env.SEED == 'true' }}
         run: |
           python -m pip install boto3
-          python scripts/seed.py --table fishing-game-${STAGE}
+          python scripts/seed.py --table fishing-game-${STAGE} --region ${AWS_REGION}
 
       - name: 출력값
         run: |
