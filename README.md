@@ -130,4 +130,4 @@ cfn-lint template.yaml
 3. `python scripts/seed.py --table fishing-game-dev --region ap-southeast-2`
 4. `python scripts/repoint_build.py --src <온라인 웹 빌드> --out <새 폴더> --region ap-southeast-2` 로 서버 주소만 바꾼 뒤 `scripts/upload_web.py` 로 올립니다.
 
-다른 스크립트의 `--region` 기본값은 us-east-1 이므로 `--region ap-southeast-2` 를 붙입니다. 운영 대시보드(`dashboard/`)는 아직 LabInstanceProfile 을 써서 개인 계정에 맞게 고쳐야 합니다.
+다른 스크립트의 `--region` 기본값은 us-east-1 이므로 `--region ap-southeast-2` 를 붙입니다. 운영 대시보드(`scripts/dashboard.py`)는 기본값이 시드니이고, LabInstanceProfile 이 없으면 읽기 전용 역할을 만들어 씁니다. 켜 두면 시간당 약 $0.06 이 크레딧에서 빠지므로 시연 뒤 `down` 으로 지웁니다.

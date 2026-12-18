@@ -6,6 +6,7 @@ Description: >
 
 # 수업 연결: 04~06강 EC2, 11강 VPC·보안 그룹, 14·15강 ELB·Auto Scaling(고가용성).
 # Learner Lab 은 IAM 역할을 만들 수 없어 미리 있는 LabInstanceProfile(LabRole)을 EC2 에 붙인다.
+# 다른 계정에서는 CreateRole=true 로 게임 테이블 읽기만 되는 역할을 만든다. scripts/dashboard.py 가 알아서 고른다.
 
 Parameters:
   StageName:
@@ -26,6 +27,10 @@ Parameters:
     Type: String
     Default: 0.0.0.0/0
     Description: 대시보드에 접속할 수 있는 주소 범위. 내 IP 로 좁히려면 x.x.x.x/32
+  CreateRole:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
   GameTable:
     Type: String
   ConnectionsTable:
@@ -44,7 +49,43 @@ Parameters:
     Default: 300
     Description: 서버 1대가 1분에 받을 목표 요청 수. 넘으면 서버를 늘린다.
 
+Conditions:
+  MakeRole: !Equals [!Ref CreateRole, "true"]
+
 Resources:
+  # 게임 테이블 읽기와 지표 조회만 허용한다.
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Condition: MakeRole
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: dashboard-read
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:BatchGetItem, dynamodb:Query, dynamodb:Scan]
+                Resource:
+                  - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GameTable}
+                  - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${GameTable}/index/*
+                  - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConnectionsTable}
+                  - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConnectionsTable}/index/*
+              - Effect: Allow
+                Action: [cloudwatch:GetMetricData, cloudwatch:GetMetricStatistics]
+                Resource: "*"
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: MakeRole
+    Properties:
+      Roles: [!Ref InstanceRole]
+
   # ALB 는 인터넷에서 80 번만, EC2 는 ALB 에서 오는 8080 번만 받는다.
   AlbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -102,7 +143,7 @@ Resources:
       LaunchTemplateData:
         ImageId: !Ref AmiId
         InstanceType: !Ref InstanceType
-        IamInstanceProfile: { Name: LabInstanceProfile }
+        IamInstanceProfile: { Name: !If [MakeRole, !Ref InstanceProfile, LabInstanceProfile] }
         SecurityGroupIds: [!Ref InstanceSecurityGroup]
         MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled }
         TagSpecifications:

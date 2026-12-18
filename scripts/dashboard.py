@@ -63,6 +63,16 @@ def _fish_json() -> str:
     return json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
 
 
+def _has_lab_profile(session) -> bool:
+    try:
+        session.client("iam").get_instance_profile(InstanceProfileName="LabInstanceProfile")
+        return True
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "NoSuchEntity":
+            return False
+        raise
+
+
 def up(args, session) -> None:
     cfn, ec2 = session.client("cloudformation"), session.client("ec2")
     game = _outputs(cfn, f"fishing-game-{args.stage}")
@@ -71,9 +81,10 @@ def up(args, session) -> None:
         "StageName": args.stage, "VpcId": vpc, "SubnetIds": ",".join(subnets),
         "GameTable": game["GameTableName"], "ConnectionsTable": game["ConnectionsTableName"],
         "FishJson": _fish_json(), "AllowedCidr": args.cidr,
+        "CreateRole": "false" if _has_lab_profile(session) else "true",
     }
     kwargs = {
-        "StackName": args.name, "TemplateBody": _template_body(),
+        "StackName": args.name, "TemplateBody": _template_body(), "Capabilities": ["CAPABILITY_IAM"],
         "Parameters": [{"ParameterKey": k, "ParameterValue": v} for k, v in params.items()],
     }
     try:
@@ -166,7 +177,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["up", "status", "kill", "load", "down"])
     parser.add_argument("--stage", default="dev")
-    parser.add_argument("--region", default="us-east-1")
+    parser.add_argument("--region", default="ap-southeast-2")
     parser.add_argument("--cidr", default="0.0.0.0/0", help="접속 허용 범위 (up)")
     parser.add_argument("--rps", type=float, default=20, help="초당 요청 수 (load)")
     parser.add_argument("--workers", type=int, default=10, help="동시 요청 수 (load)")
