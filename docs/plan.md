@@ -22,7 +22,7 @@
 
 배포 기록: B `e6229a4` 를 `git archive` 로 꺼내 빌드한 ZIP. 18,172,517 bytes, SHA-256 `44a2cd0bb52ca168732d8a3d4b0a898d0598dc23264bc50c091618a95a829478` — B 가 `docs/handoff-infrastructure.md` 에 적은 값과 같음을 확인(12/16).
 
-12/16 배포 완료: `LeaderboardIndex=false` 로 SalesRevenueRankingIndex(약 9분) → 기본값으로 GameLeaderboardIndex(약 6분). 실서버 자동 확인 27개 항목 통과(내 정보·외형·낚시·멱등성·eventId·도감·판매·정책·랭킹 6종·CORS·계정 분리), 로그 오류 0.
+12/16 배포 완료: `LeaderboardIndex=false` 로 SalesRevenueRankingIndex(약 9분) → 기본값으로 GameLeaderboardIndex(약 6분). 실서버 자동 확인 25개 항목 통과(내 정보·외형·낚시·멱등성·eventId·도감·판매·정책·랭킹 6종·CORS·계정 분리), 로그 오류 0.
 배포하며 고친 것: SAM 이 CORS 의 `!If` 를 잘못 변환해 적용되지 않던 문제(목록으로 변경), 닉네임 없는 계정의 공개 이름에 Cognito 내부 ID 앞부분이 쓰이던 문제(빈 이름 → 「낚시꾼」).
 
 (참고) GSI 를 처음 둘 추가할 때는 두 번에 나눴습니다. DynamoDB 는 한 번의 배포에서 GSI 를 하나만 추가할 수 있습니다.
